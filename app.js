@@ -1,0 +1,80 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js';
+import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
+import { getDatabase, ref, set, remove, push, onValue, onChildAdded, onDisconnect, off } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-database.js';
+import { firebaseConfig, iceServers } from './firebase-config.js';
+const $ = id => document.getElementById(id);
+const toast = msg => { $('toast').textContent=msg; $('toast').style.display='block'; clearTimeout(toast.timer); toast.timer=setTimeout(()=>$('toast').style.display='none',5000); };
+const randomRoom = () => [...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();
+const validRoom = code => /^[A-F0-9]{32}$/.test(code);
+const roomFromHash = () => new URLSearchParams(location.hash.slice(1)).get('room')?.toUpperCase();
+let app, auth, db, uid, room, name, map, selfMarker, watchId, timer, peers=new Map(), participantNames=new Map(), lastPositions=new Map(), markerLayers=new Map(), records={markers:{},alerts:{}}, unsubscribers=[];
+let currentLocation=null;
+$('name').value=localStorage.getItem('sar-name')||'';
+const pending=roomFromHash(); if(pending && validRoom(pending)) $('roomInput').value=pending;
+$('create').onclick=()=>start(randomRoom()); $('join').onclick=()=>start($('roomInput').value.trim().toUpperCase());
+$('copyLink').onclick=async()=>{try{await navigator.clipboard.writeText(location.href);toast('Invitation link copied');}catch{toast('Copy the address from your browser');}};
+$('leave').onclick=()=>{location.hash='';location.reload();};
+$('locate').onclick=()=>{if(currentLocation)map.setView([currentLocation.lat,currentLocation.lon],16);else toast('Waiting for GPS permission/location');};
+$('interval').onchange=()=>startTimer();
+$('addMarker').onclick=()=>{const title=prompt('Marker description:');if(!title?.trim())return;const c=map.getCenter();addRecord('markers',{id:crypto.randomUUID(),by:name,lat:c.lat,lon:c.lng,text:title.trim().slice(0,200),ts:Date.now()});toast('Marker placed at map center');};
+$('sendAlert').onclick=()=>{const text=$('alertText').value.trim();if(!text)return;addRecord('alerts',{id:crypto.randomUUID(),by:name,text:text.slice(0,400),lat:currentLocation?.lat??null,lon:currentLocation?.lon??null,ts:Date.now()});$('alertText').value='';toast('Alert sent to connected peers');};
+async function start(code){
+ if(!validRoom(code)){toast('Room code must be 32 hexadecimal characters');return;}
+ name=$('name').value.trim().slice(0,30)||'Searcher';localStorage.setItem('sar-name',name);
+ if(firebaseConfig.apiKey==='REPLACE_ME'){toast('Firebase is not configured. See README.md');return;}
+ $('create').disabled=$('join').disabled=true;
+ try{
+  app=initializeApp(firebaseConfig);auth=getAuth(app);db=getDatabase(app);
+  const credential=await signInAnonymously(auth);uid=credential.user.uid;room=code;
+  location.hash='room='+room;$('roomCode').textContent=room;$('lobby').hidden=true;$('session').hidden=false;
+  setupMap();records=JSON.parse(localStorage.getItem('sar-room-'+room)||'{"markers":{},"alerts":{}}');renderRecords();
+  const mine=ref(db,`rooms/${room}/participants/${uid}`);
+  await onDisconnect(mine).remove();await set(mine,{name,joined:Date.now()});
+  const participantsRef=ref(db,`rooms/${room}/participants`);
+  unsubscribers.push(onValue(participantsRef,snapshot=>{
+   const users=snapshot.val()||{};participantNames=new Map(Object.entries(users).map(([id,p])=>[id,p.name]));
+   for(const id of Object.keys(users))if(id!==uid && !peers.has(id))makePeer(id);
+   for(const id of [...peers.keys()])if(!users[id])closePeer(id);
+   renderParticipants();
+  }));
+  const inbox=ref(db,`rooms/${room}/signals/${uid}`);
+  unsubscribers.push(onChildAdded(inbox,async snapshot=>{
+   const signal=snapshot.val();if(!signal)return;
+   try{if(signal.from!==uid && participantNames.has(signal.from))await receiveSignal(signal);}catch(e){console.error('Signal error',e);}finally{remove(snapshot.ref).catch(console.error);}
+  }));
+  $('status').textContent='Room active';startLocation();startTimer();
+ }catch(e){console.error(e);toast('Connection failed: '+e.message);$('create').disabled=$('join').disabled=false;}
+}
+function setupMap(){map=L.map('map').setView([35.5,-97.5],6);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);setTimeout(()=>map.invalidateSize(),100);}
+function startLocation(){if(!navigator.geolocation){toast('GPS not available in this browser');return;}watchId=navigator.geolocation.watchPosition(p=>{const first=!currentLocation;currentLocation={lat:p.coords.latitude,lon:p.coords.longitude,ts:Date.now()};updateLocation(uid,name,currentLocation);if(first)map.setView([currentLocation.lat,currentLocation.lon],15);},e=>toast('Location: '+e.message),{enableHighAccuracy:true,maximumAge:15000,timeout:20000});}
+function startTimer(){clearInterval(timer);sendMyLocation();timer=setInterval(sendMyLocation,Number($('interval').value));}
+function sendMyLocation(){if(currentLocation)broadcast({type:'location',name,...currentLocation});renderParticipants();}
+function updateLocation(id,label,pos){lastPositions.set(id,pos);let layer=markerLayers.get(id);if(!layer){layer=L.circleMarker([pos.lat,pos.lon],{radius:9,color:id===uid?'#0575e6':'#f08730',fillOpacity:.85}).addTo(map);markerLayers.set(id,layer);}else layer.setLatLng([pos.lat,pos.lon]);layer.bindPopup(`${escapeHTML(label)}<br>Last update: ${new Date(pos.ts).toLocaleTimeString()}`);renderParticipants();}
+function escapeHTML(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function renderParticipants(){const rows=[...participantNames.entries()].map(([id,n])=>{const pos=lastPositions.get(id),stale=!pos||Date.now()-pos.ts>120000;return `<div class="person"><span class="dot ${stale?'stale':''}"></span>${escapeHTML(n)}${id===uid?' (you)':''}<small> ${pos?'Location '+Math.round((Date.now()-pos.ts)/1000)+'s ago':'Location pending'}</small></div>`;});$('count').textContent=participantNames.size;$('participants').innerHTML=rows.join('')||'Waiting for participants';}
+function addRecord(kind,item,relay=true){if(records[kind][item.id])return;records[kind][item.id]=item;localStorage.setItem('sar-room-'+room,JSON.stringify(records));renderRecords();if(relay)broadcast({type:'record',kind,item});if(kind==='alerts' && !relay)toast('⚠ ALERT: '+item.text);}
+function renderRecords(){for(const layer of markerLayers.values()){} // participant markers stay in place
+ for(const layer of (renderRecords.markers||[]))map.removeLayer(layer);renderRecords.markers=[];
+ const ms=Object.values(records.markers).sort((a,b)=>a.ts-b.ts);for(const m of ms){const layer=L.marker([m.lat,m.lon]).addTo(map).bindPopup(`<b>${escapeHTML(m.text)}</b><br>${escapeHTML(m.by)}`);renderRecords.markers.push(layer);}
+ $('markers').innerHTML=ms.slice().reverse().map(m=>`<div class="entry">📍 ${escapeHTML(m.text)}<small>${escapeHTML(m.by)} · ${new Date(m.ts).toLocaleTimeString()}</small></div>`).join('')||'<p class="hint">No markers yet</p>';
+ $('alerts').innerHTML=Object.values(records.alerts).sort((a,b)=>b.ts-a.ts).map(a=>`<div class="entry">⚠ ${escapeHTML(a.text)}<small>${escapeHTML(a.by)} · ${new Date(a.ts).toLocaleTimeString()}</small></div>`).join('')||'<p class="hint">No alerts yet</p>';
+}
+function makePeer(id){const pc=new RTCPeerConnection({iceServers});const state={pc,channel:null,pending:[],remoteReady:false};peers.set(id,state);
+ pc.onicecandidate=e=>{if(e.candidate)signal(id,'ice',e.candidate.toJSON());};
+ pc.onconnectionstatechange=()=>{if(['failed','closed'].includes(pc.connectionState))closePeer(id);};
+ pc.ondatachannel=e=>attachChannel(id,e.channel);
+ // Stable deterministic initiator prevents simultaneous offers.
+ if(uid<id){const channel=pc.createDataChannel('sar',{ordered:true});attachChannel(id,channel);(async()=>{try{await pc.setLocalDescription(await pc.createOffer());await signal(id,'offer',pc.localDescription);}catch(e){console.error(e);}})();}
+}
+function attachChannel(id,ch){const state=peers.get(id);if(!state)return;state.channel=ch;ch.onopen=()=>{send(id,{type:'sync',records});sendMyLocation();toast('Peer connected: '+(participantNames.get(id)||'Searcher'));};ch.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.type==='location' && Number.isFinite(m.lat)&&Number.isFinite(m.lon))updateLocation(id,participantNames.get(id)||m.name,{lat:m.lat,lon:m.lon,ts:m.ts});if(m.type==='record' && ['markers','alerts'].includes(m.kind)&&m.item?.id)addRecord(m.kind,m.item,false);if(m.type==='sync')for(const kind of ['markers','alerts'])for(const item of Object.values(m.records?.[kind]||{}))if(item?.id)addRecord(kind,item,false);}catch(err){console.error(err);}};}
+async function signal(target,type,payload){if(!room)return;await push(ref(db,`rooms/${room}/signals/${target}`),{from:uid,type,payload:JSON.stringify(payload)});}
+async function receiveSignal(s){const id=s.from;if(!peers.has(id))makePeer(id);const state=peers.get(id);if(!state)return;const {pc}=state;const payload=JSON.parse(s.payload);
+ if(s.type==='offer'){await pc.setRemoteDescription(payload);state.remoteReady=true;await flushIce(state);await pc.setLocalDescription(await pc.createAnswer());await signal(id,'answer',pc.localDescription);}
+ else if(s.type==='answer'){await pc.setRemoteDescription(payload);state.remoteReady=true;await flushIce(state);}
+ else if(s.type==='ice'){if(state.remoteReady)await pc.addIceCandidate(payload);else state.pending.push(payload);}
+}
+async function flushIce(state){for(const c of state.pending)await state.pc.addIceCandidate(c);state.pending=[];}
+function send(id,msg){const ch=peers.get(id)?.channel;if(ch?.readyState==='open')ch.send(JSON.stringify(msg));}
+function broadcast(msg){for(const id of peers.keys())send(id,msg);}
+function closePeer(id){const s=peers.get(id);if(!s)return;s.channel?.close();s.pc.close();peers.delete(id);const layer=markerLayers.get(id);if(layer){map.removeLayer(layer);markerLayers.delete(id);}lastPositions.delete(id);renderParticipants();}
+window.addEventListener('pagehide',()=>{if(watchId!=null)navigator.geolocation.clearWatch(watchId);clearInterval(timer);for(const id of [...peers.keys()])closePeer(id);for(const unsub of unsubscribers)unsub();});

@@ -1,0 +1,25 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$room": {
+        ".read": "auth != null && $room.matches(/^[A-F0-9]{32}$/)",
+        "participants": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.hasChildren(['name', 'joined']) && newData.child('name').isString() && newData.child('name').val().length <= 30 && newData.child('joined').isNumber()"
+          }
+        },
+        "signals": {
+          "$recipient": {
+            "$message": {
+              ".write": "auth != null && (auth.uid === $recipient || (newData.exists() && newData.child('from').val() === auth.uid && root.child('rooms').child($room).child('participants').child(auth.uid).exists() && root.child('rooms').child($room).child('participants').child($recipient).exists()))",
+              ".validate": "newData.hasChildren(['from', 'type', 'payload']) && newData.child('from').isString() && newData.child('type').isString() && newData.child('payload').isString() && newData.child('payload').val().length <= 12000"
+            }
+          }
+        }
+      }
+    }
+  }
+}

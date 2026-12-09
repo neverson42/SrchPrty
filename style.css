@@ -275,3 +275,22 @@ aside {
   header { padding: 0 12px; }
   .toolbar { font-size: .85rem; }
 }
+
+#map::after {
+    content: "";
+    position: absolute;
+    z-index: 1000;
+    top: 50%;
+    left: 50%;
+    width: 28px;
+    height: 28px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+
+    background:
+        linear-gradient(#e53935, #e53935) center / 2px 100% no-repeat,
+        linear-gradient(#e53935, #e53935) center / 100% 2px no-repeat;
+
+    border-radius: 50%;
+    filter: drop-shadow(0 0 2px white);
+}

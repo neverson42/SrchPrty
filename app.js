@@ -30,6 +30,24 @@ async function start(code){
   setupMap();records=JSON.parse(localStorage.getItem('sar-room-'+room)||'{"markers":{},"alerts":{}}');renderRecords();
   const mine=ref(db,`rooms/${room}/participants/${uid}`);
   await onDisconnect(mine).remove();await set(mine,{name,joined:Date.now()});
+  const sharedAlerts = ref(db,`rooms/${room}/alerts`);
+
+unsubscribers.push(onValue(sharedAlerts,snapshot=>{
+  const saved = snapshot.val() || {};
+
+  // Load alerts already stored in Firebase.
+  for (const item of Object.values(saved)) {
+    if(item?.id) addRecord('alerts',item,false,false);
+  }
+
+  // Migrate any existing locally stored alerts.
+  for (const item of Object.values(records.alerts)) {
+    if(!saved[item.id]) {
+      set(ref(db,`rooms/${room}/alerts/${item.id}`),item)
+        .catch(e=>console.error('Alert migration failed',e));
+    }
+  }
+}));
   const participantsRef=ref(db,`rooms/${room}/participants`);
   unsubscribers.push(onValue(participantsRef,snapshot=>{
    const users=snapshot.val()||{};participantNames=new Map(Object.entries(users).map(([id,p])=>[id,p.name]));
@@ -52,7 +70,29 @@ function sendMyLocation(){if(currentLocation)broadcast({type:'location',name,...
 function updateLocation(id,label,pos){lastPositions.set(id,pos);let layer=markerLayers.get(id);if(!layer){layer=L.circleMarker([pos.lat,pos.lon],{radius:9,color:id===uid?'#0575e6':'#f08730',fillOpacity:.85}).addTo(map);markerLayers.set(id,layer);}else layer.setLatLng([pos.lat,pos.lon]);layer.bindPopup(`${escapeHTML(label)}<br>Last update: ${new Date(pos.ts).toLocaleTimeString()}`);renderParticipants();}
 function escapeHTML(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function renderParticipants(){const rows=[...participantNames.entries()].map(([id,n])=>{const pos=lastPositions.get(id),stale=!pos||Date.now()-pos.ts>120000;return `<div class="person"><span class="dot ${stale?'stale':''}"></span>${escapeHTML(n)}${id===uid?' (you)':''}<small> ${pos?'Location '+Math.round((Date.now()-pos.ts)/1000)+'s ago':'Location pending'}</small></div>`;});$('count').textContent=participantNames.size;$('participants').innerHTML=rows.join('')||'Waiting for participants';}
-function addRecord(kind,item,relay=true){if(records[kind][item.id])return;records[kind][item.id]=item;localStorage.setItem('sar-room-'+room,JSON.stringify(records));renderRecords();if(relay)broadcast({type:'record',kind,item});if(kind==='alerts' && !relay)toast('⚠ ALERT: '+item.text);}
+function addRecord(kind,item,relay=true,persist=true){
+  if(records[kind][item.id])return;
+
+  records[kind][item.id]=item;
+  localStorage.setItem('sar-room-'+room,JSON.stringify(records));
+  renderRecords();
+
+  if(relay)broadcast({type:'record',kind,item});
+
+  // Persist alerts centrally in Firebase.
+  if(persist && kind==='alerts' && db && room){
+    set(ref(db,`rooms/${room}/alerts/${item.id}`),item)
+      .then(()=>{
+        if(relay)toast('Alert saved to shared search history');
+      })
+      .catch(e=>{
+        console.error('Alert persistence failed',e);
+        toast('Alert broadcast, but Firebase save failed: '+e.message);
+      });
+  }
+
+  if(kind==='alerts' && !relay)toast('⚠ ALERT: '+item.text);
+}
 function renderRecords(){for(const layer of markerLayers.values()){} // participant markers stay in place
  for(const layer of (renderRecords.markers||[]))map.removeLayer(layer);renderRecords.markers=[];
  const ms=Object.values(records.markers).sort((a,b)=>a.ts-b.ts);for(const m of ms){const layer=L.marker([m.lat,m.lon]).addTo(map).bindPopup(`<b>${escapeHTML(m.text)}</b><br>${escapeHTML(m.by)}`);renderRecords.markers.push(layer);}

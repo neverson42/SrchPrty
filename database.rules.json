@@ -1,3 +1,4 @@
+
 {
   "rules": {
     ".read": false,
@@ -17,6 +18,24 @@
               ".write": "auth != null && (auth.uid === $recipient || (newData.exists() && newData.child('from').val() === auth.uid && root.child('rooms').child($room).child('participants').child(auth.uid).exists() && root.child('rooms').child($room).child('participants').child($recipient).exists()))",
               ".validate": "newData.hasChildren(['from', 'type', 'payload']) && newData.child('from').isString() && newData.child('type').isString() && newData.child('payload').isString() && newData.child('payload').val().length <= 12000"
             }
+          }
+        },
+        "markers": {
+          "$markerId": {
+            ".write": "auth != null && root.child('rooms').child($room).child('participants').child(auth.uid).exists() && (!newData.exists() || !root.child('rooms').child($room).child('markerDeletions').child($markerId).exists())",
+            ".validate": "newData.hasChildren(['id', 'by', 'lat', 'lon', 'text', 'ts']) && newData.child('id').val() === $markerId && newData.child('by').isString() && newData.child('by').val().length <= 30 && newData.child('lat').isNumber() && newData.child('lon').isNumber() && newData.child('text').isString() && newData.child('text').val().length <= 200 && newData.child('ts').isNumber()"
+          }
+        },
+        "markerDeletions": {
+          "$markerId": {
+            ".write": "auth != null && root.child('rooms').child($room).child('participants').child(auth.uid).exists() && newData.exists()",
+            ".validate": "newData.hasChildren(['by', 'ts']) && newData.child('by').isString() && newData.child('by').val().length <= 30 && newData.child('ts').isNumber()"
+          }
+        },
+        "alerts": {
+          "$alertId": {
+            ".write": "auth != null && root.child('rooms').child($room).child('participants').child(auth.uid).exists()",
+            ".validate": "newData.hasChildren(['id', 'by', 'text', 'ts']) && newData.child('id').val() === $alertId && newData.child('by').isString() && newData.child('by').val().length <= 30 && newData.child('text').isString() && newData.child('text').val().length <= 400 && newData.child('ts').isNumber() && (!newData.child('lat').exists() || newData.child('lat').isNumber()) && (!newData.child('lon').exists() || newData.child('lon').isNumber())"
           }
         }
       }

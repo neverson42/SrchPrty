@@ -294,3 +294,33 @@ aside {
     border-radius: 50%;
     filter: drop-shadow(0 0 2px white);
 }
+
+/* Map layer selector */
+.leaflet-control-layers {
+  border: 1px solid #42606a !important;
+  border-radius: 8px !important;
+  box-shadow: 0 2px 8px #0004 !important;
+}
+
+.leaflet-control-layers-toggle {
+  width: 42px !important;
+  height: 42px !important;
+}
+
+.leaflet-control-layers-expanded {
+  padding: 10px 12px !important;
+  background: #172e38 !important;
+  color: #e9f2f3 !important;
+  border-color: #42606a !important;
+}
+
+.leaflet-control-layers label {
+  margin: 7px 0 !important;
+  color: #e9f2f3 !important;
+  font-size: 14px !important;
+  cursor: pointer;
+}
+
+.leaflet-control-layers-separator {
+  border-top-color: #42606a !important;
+}

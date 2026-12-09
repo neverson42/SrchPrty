@@ -19,6 +19,10 @@ const randomRoom = () => [...crypto.getRandomValues(new Uint8Array(16))]
 let db, uid, room, name, joinedAt, map, watchId, timer;
 let currentLocation = null;
 let peers = new Map();
+let peerRetryTimers = new Map();
+let peerRetryCounts = new Map();
+let leavingRoom = false;
+let pendingSignals = [];
 let participantNames = new Map();
 let participantColors = new Map();
 let lastPositions = new Map();
@@ -325,6 +329,10 @@ function subscribeToParticipants() {
       ])
     );
 
+    // A signaling message can arrive before Firebase finishes loading the
+    // participant list. Process any messages that were held until now.
+    processPendingSignals();
+
     for (const [id, position] of lastPositions) {
       const layer = locationLayers.get(id);
       if (layer) {
@@ -338,7 +346,7 @@ function subscribeToParticipants() {
     }
 
     for (const id of [...peers.keys()]) {
-      if (!users[id]) closePeer(id);
+      if (!users[id]) closePeer(id, true);
     }
 
     renderParticipants();
@@ -354,16 +362,47 @@ function subscribeToSignals() {
     const signal = snapshot.val();
     if (!signal) return;
 
+    if (signal.from === uid) {
+      remove(snapshot.ref).catch(console.error);
+      return;
+    }
+
+    if (!participantNames.has(signal.from)) {
+      // Don't discard an offer/ICE candidate just because the participant
+      // subscription hasn't delivered that person's name yet.
+      pendingSignals.push({ signal, signalRef: snapshot.ref });
+      return;
+    }
+
     try {
-      if (signal.from !== uid && participantNames.has(signal.from)) {
-        await receiveSignal(signal);
-      }
+      await receiveSignal(signal);
     } catch (error) {
       console.error('Signal error', error);
     } finally {
       remove(snapshot.ref).catch(console.error);
     }
   }));
+}
+
+async function processPendingSignals() {
+  const ready = [];
+  pendingSignals = pendingSignals.filter(item => {
+    if (participantNames.has(item.signal.from)) {
+      ready.push(item);
+      return false;
+    }
+    return true;
+  });
+
+  for (const item of ready) {
+    try {
+      await receiveSignal(item.signal);
+    } catch (error) {
+      console.error('Queued signal error', error);
+    } finally {
+      remove(item.signalRef).catch(console.error);
+    }
+  }
 }
 
 function startLocation() {
@@ -530,17 +569,78 @@ function renderRecords() {
 
 // WebRTC is used for live participant locations, not marker persistence.
 function makePeer(id) {
-  const pc = new RTCPeerConnection({ iceServers });
-  const state = { pc, channel: null, pending: [], remoteReady: false };
+  if (!id || id === uid || peers.has(id) || leavingRoom) return;
+
+  const retryTimer = peerRetryTimers.get(id);
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    peerRetryTimers.delete(id);
+  }
+
+  let pc;
+  try {
+    pc = new RTCPeerConnection({ iceServers });
+  } catch (error) {
+    console.error('Could not create peer connection for', id, error);
+    schedulePeerReconnect(id);
+    return;
+  }
+
+  const state = {
+    pc,
+    channel: null,
+    pending: [],
+    remoteReady: false,
+    disconnectTimer: null
+  };
   peers.set(id, state);
 
   pc.onicecandidate = event => {
-    if (event.candidate) signal(id, 'ice', event.candidate.toJSON());
+    if (event.candidate) {
+      signal(id, 'ice', event.candidate.toJSON()).catch(error =>
+        console.error('Could not send ICE candidate to', id, error)
+      );
+    }
   };
 
   pc.onconnectionstatechange = () => {
-    if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) {
-      closePeer(id);
+    // Ignore events from a peer that has already been replaced.
+    if (peers.get(id) !== state) return;
+
+    const connectionState = pc.connectionState;
+    console.debug('Peer connection state:', id, connectionState);
+
+    if (connectionState === 'connected') {
+      clearTimeout(state.disconnectTimer);
+      state.disconnectTimer = null;
+      peerRetryCounts.delete(id);
+      return;
+    }
+
+    if (connectionState === 'disconnected') {
+      // "disconnected" is often temporary. Give ICE time to recover.
+      if (!state.disconnectTimer) {
+        state.disconnectTimer = setTimeout(() => {
+          state.disconnectTimer = null;
+          if (peers.get(id) === state && pc.connectionState === 'disconnected') {
+            restartPeer(id, state, 'connection remained disconnected');
+          }
+        }, 12000);
+      }
+      return;
+    }
+
+    if (connectionState === 'failed' || connectionState === 'closed') {
+      restartPeer(id, state, 'connection ' + connectionState);
+    }
+  };
+
+  pc.oniceconnectionstatechange = () => {
+    if (peers.get(id) !== state) return;
+    console.debug('ICE state:', id, pc.iceConnectionState);
+
+    if (pc.iceConnectionState === 'failed') {
+      restartPeer(id, state, 'ICE failed');
     }
   };
 
@@ -554,19 +654,53 @@ function makePeer(id) {
         await pc.setLocalDescription(await pc.createOffer());
         await signal(id, 'offer', pc.localDescription);
       } catch (error) {
-        console.error(error);
+        console.error('Could not create/send offer to', id, error);
+        restartPeer(id, state, 'offer failed');
       }
     })();
   }
 }
 
+function restartPeer(id, state, reason) {
+  if (peers.get(id) !== state || leavingRoom) return;
+
+  console.warn('Restarting peer connection:', id, reason);
+  closePeer(id, false);
+  schedulePeerReconnect(id);
+}
+
+function schedulePeerReconnect(id) {
+  if (leavingRoom || !participantNames.has(id) || peerRetryTimers.has(id)) return;
+
+  const attempt = (peerRetryCounts.get(id) || 0) + 1;
+  peerRetryCounts.set(id, attempt);
+  const delay = Math.min(30000, 2000 * (2 ** Math.min(attempt - 1, 4)));
+
+  console.warn('Will retry peer connection:', id, 'attempt', attempt, 'in', delay, 'ms');
+
+  const timerId = setTimeout(() => {
+    peerRetryTimers.delete(id);
+    if (!leavingRoom && participantNames.has(id) && !peers.has(id)) {
+      makePeer(id);
+    }
+  }, delay);
+
+  peerRetryTimers.set(id, timerId);
+}
+
 function attachChannel(id, channel) {
   const state = peers.get(id);
-  if (!state) return;
+  if (!state) {
+    channel.close();
+    return;
+  }
 
   state.channel = channel;
 
   channel.onopen = () => {
+    clearTimeout(state.disconnectTimer);
+    state.disconnectTimer = null;
+    peerRetryCounts.delete(id);
     send(id, {
       type: 'profile',
       name,
@@ -574,6 +708,17 @@ function attachChannel(id, channel) {
     });
     sendMyLocation();
     toast('Peer connected: ' + (participantNames.get(id) || 'Searcher'));
+  };
+
+  channel.onclose = () => {
+    if (peers.get(id) === state && !leavingRoom) {
+      console.warn('Location data channel closed:', id);
+      schedulePeerReconnectAfterChannelClose(id, state);
+    }
+  };
+
+  channel.onerror = error => {
+    console.error('Location data channel error:', id, error);
   };
 
   channel.onmessage = event => {
@@ -604,6 +749,19 @@ function attachChannel(id, channel) {
       console.error(error);
     }
   };
+}
+
+function schedulePeerReconnectAfterChannelClose(id, state) {
+  // Allow the peer connection's own ICE state handler to recover first.
+  if (state.disconnectTimer) return;
+  state.disconnectTimer = setTimeout(() => {
+    state.disconnectTimer = null;
+    if (peers.get(id) === state &&
+        state.channel?.readyState !== 'open' &&
+        !leavingRoom) {
+      restartPeer(id, state, 'data channel stayed closed');
+    }
+  }, 12000);
 }
 
 async function signal(target, type, payload) {
@@ -658,24 +816,50 @@ function broadcast(message) {
   for (const id of peers.keys()) send(id, message);
 }
 
-function closePeer(id) {
+function closePeer(id, removeLocation = false) {
+  const retryTimer = peerRetryTimers.get(id);
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    peerRetryTimers.delete(id);
+  }
+
   const state = peers.get(id);
-  if (!state) return;
+  if (state) {
+    clearTimeout(state.disconnectTimer);
+    state.disconnectTimer = null;
+    peers.delete(id);
 
-  state.channel?.close();
-  state.pc.close();
-  peers.delete(id);
+    // Remove handlers before closing so intentional cleanup cannot trigger
+    // another reconnect cycle.
+    if (state.channel) {
+      state.channel.onclose = null;
+      state.channel.onerror = null;
+      state.channel.close();
+    }
+    state.pc.onconnectionstatechange = null;
+    state.pc.oniceconnectionstatechange = null;
+    state.pc.close();
+  }
 
-  const layer = locationLayers.get(id);
-  if (layer && map?.hasLayer(layer)) map.removeLayer(layer);
-  locationLayers.delete(id);
-  lastPositions.delete(id);
+  if (removeLocation) {
+    const layer = locationLayers.get(id);
+    if (layer && map?.hasLayer(layer)) map.removeLayer(layer);
+    locationLayers.delete(id);
+    lastPositions.delete(id);
+    peerRetryCounts.delete(id);
+  }
+
   renderParticipants();
 }
 
 window.addEventListener('pagehide', () => {
+  leavingRoom = true;
+
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
   clearInterval(timer);
+
+  for (const timerId of peerRetryTimers.values()) clearTimeout(timerId);
+  peerRetryTimers.clear();
 
   for (const id of [...peers.keys()]) closePeer(id);
   for (const unsubscribe of unsubscribers) unsubscribe();

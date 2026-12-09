@@ -1,6 +1,7 @@
 // Paste the Firebase Web app configuration from Firebase Console here.
 // This configuration is public; access is controlled by database.rules.json.
  const firebaseConfig = {
+    databaseURL: "https://srchprty-default-rtdb.firebaseio.com/",
     apiKey: "AIzaSyB31AOPCkjaumSVbNE1DVHC3U-p4W6sTkU",
     authDomain: "srchprty.firebaseapp.com",
     projectId: "srchprty",

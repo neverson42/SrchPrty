@@ -26,7 +26,7 @@
 
       <label>
         Your display name
-        <input id="name" maxlength="30" placeholder="e.g. Nick" autocomplete="nickname">
+        <input id="name" maxlength="30" placeholder="e.g. Searcher" autocomplete="nickname">
       </label>
 
       <div class="buttons">
@@ -38,14 +38,13 @@
         </div>
       </div>
 
-      <p class="hint">
-        Participants must have internet access. Browser background tracking and notifications are not guaranteed.
-      </p>
+      <p class="hint">Participants must have internet access. Browser background tracking and notifications are not guaranteed.</p>
     </section>
 
     <section id="session" hidden>
       <div class="toolbar">
         <div><b>Room</b> <code id="roomCode"></code></div>
+        <button id="settings" class="secondary" aria-label="Settings" title="Settings">⚙ Settings</button>
         <button id="copyLink" class="secondary">Copy invite link</button>
         <button id="leave" class="secondary">Leave</button>
       </div>
@@ -60,26 +59,6 @@
         </div>
 
         <aside>
-          <div class="card">
-            <h2>My Settings</h2>
-
-            <label>
-              Display name
-              <input id="settingsName" maxlength="30" autocomplete="nickname">
-            </label>
-
-            <label class="color-setting">
-              My location dot color
-              <span class="color-control">
-                <input id="settingsColor" type="color" value="#0575e6">
-                <span id="colorValue">#0575E6</span>
-              </span>
-            </label>
-
-            <button id="saveSettings" class="secondary">Save settings</button>
-            <p class="hint">Your name and dot color are visible to everyone in this search.</p>
-          </div>
-
           <div class="card">
             <h2>Team <span id="count">1</span></h2>
             <div id="participants"></div>
@@ -112,6 +91,33 @@
       </div>
     </section>
   </main>
+
+  <dialog id="settingsDialog" class="settings-dialog">
+    <div class="dialog-header">
+      <h2>Participant settings</h2>
+      <button id="closeSettings" class="secondary close-button" aria-label="Close">✕</button>
+    </div>
+
+    <label>
+      Display name
+      <input id="settingsName" maxlength="30" autocomplete="nickname">
+    </label>
+
+    <label>
+      Map dot color
+      <div class="color-picker">
+        <input id="settingsColor" type="color" value="#0575e6">
+        <span id="colorValue">#0575E6</span>
+      </div>
+    </label>
+
+    <p class="hint">Your name and color are shared with everyone in this search.</p>
+
+    <div class="dialog-actions">
+      <button id="cancelSettings" class="secondary">Cancel</button>
+      <button id="saveSettings">Save changes</button>
+    </div>
+  </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
 

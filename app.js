@@ -1,4 +1,3 @@
-
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js';
 import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
 import {
@@ -47,6 +46,13 @@ function roomFromHash() {
 }
 
 $('name').value = localStorage.getItem('sar-name') || '';
+
+const LOCATION_INTERVALS = ['10000', '30000', '60000', '300000'];
+const savedInterval = localStorage.getItem('sar-interval');
+$('settingsInterval').value = LOCATION_INTERVALS.includes(savedInterval)
+  ? savedInterval
+  : '30000';
+
 const pendingRoom = roomFromHash();
 if (pendingRoom && validRoom(pendingRoom)) $('roomInput').value = pendingRoom;
 
@@ -71,8 +77,6 @@ $('locate').addEventListener('click', () => {
   if (currentLocation) map.setView([currentLocation.lat, currentLocation.lon], 16);
   else toast('Waiting for GPS location');
 });
-
-$('interval').addEventListener('change', startTimer);
 
 $('addMarker').addEventListener('click', async () => {
   if (!map || !room) return;
@@ -125,6 +129,9 @@ $('sendAlert').addEventListener('click', async () => {
 $('settings').addEventListener('click', () => {
   $('settingsName').value = name || $('name').value || 'Searcher';
   $('settingsColor').value = participantColors.get(uid) || DEFAULT_COLOR;
+  $('settingsInterval').value = LOCATION_INTERVALS.includes(localStorage.getItem('sar-interval'))
+    ? localStorage.getItem('sar-interval')
+    : '30000';
   $('colorValue').textContent = $('settingsColor').value.toUpperCase();
   $('settingsDialog').showModal();
 });
@@ -141,11 +148,16 @@ $('saveSettings').addEventListener('click', async () => {
   const nextColor = validColor($('settingsColor').value)
     ? $('settingsColor').value
     : DEFAULT_COLOR;
+  const nextInterval = LOCATION_INTERVALS.includes($('settingsInterval').value)
+    ? $('settingsInterval').value
+    : '30000';
 
   name = nextName;
   localStorage.setItem('sar-name', name);
   localStorage.setItem('sar-color', nextColor);
+  localStorage.setItem('sar-interval', nextInterval);
   $('name').value = name;
+  startTimer();
 
   participantNames.set(uid, name);
   participantColors.set(uid, nextColor);
@@ -329,8 +341,8 @@ function subscribeToParticipants() {
       ])
     );
 
-    // A signaling message can arrive before Firebase finishes loading the
-    // participant list. Process any messages that were held until now.
+    // A signaling message can arrive before the participant list has loaded.
+    // Process any messages that were held until now.
     processPendingSignals();
 
     for (const [id, position] of lastPositions) {
@@ -434,7 +446,7 @@ function startLocation() {
 function startTimer() {
   clearInterval(timer);
   sendMyLocation();
-  timer = setInterval(sendMyLocation, Number($('interval').value));
+  timer = setInterval(sendMyLocation, Number($('settingsInterval').value));
 }
 
 function sendMyLocation() {

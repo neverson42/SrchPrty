@@ -275,10 +275,66 @@ async function start(code) {
 
 function setupMap() {
   map = L.map('map').setView([35.5, -97.5], 6);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors'
-  }).addTo(map);
+
+  // Existing street map
+  const streetLayer = L.tileLayer(
+    'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    }
+  );
+
+  // Satellite imagery
+  const satelliteLayer = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    {
+      maxZoom: 19,
+      attribution:
+        'Imagery &copy; Esri, Vantor, Earthstar Geographics, and the GIS User Community'
+    }
+  );
+
+  // Satellite imagery with roads and place labels
+  const hybridSatellite = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    {
+      maxZoom: 19,
+      attribution:
+        'Imagery &copy; Esri, Vantor, Earthstar Geographics, and the GIS User Community'
+    }
+  );
+
+  const hybridLabels = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+    {
+      maxZoom: 19,
+      attribution: '&copy; Esri'
+    }
+  );
+
+  const hybridLayer = L.layerGroup([
+    hybridSatellite,
+    hybridLabels
+  ]);
+
+  // Street remains the default.
+  streetLayer.addTo(map);
+
+  // Leaflet's native collapsible layers button.
+  L.control.layers(
+    {
+      'Street': streetLayer,
+      'Satellite': satelliteLayer,
+      'Hybrid': hybridLayer
+    },
+    null,
+    {
+      collapsed: true,
+      position: 'topright'
+    }
+  ).addTo(map);
+
   setTimeout(() => map.invalidateSize(), 150);
 }
 

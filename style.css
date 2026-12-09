@@ -74,6 +74,8 @@ button {
 }
 
 button:hover { filter: brightness(1.12); }
+button:disabled { opacity: .55; cursor: wait; }
+
 button.secondary { background: #2b4854; color: #edf7f8; }
 .danger { background: #ff765d; color: #2e100c; width: 100%; }
 
@@ -142,7 +144,7 @@ aside {
 
 .card { padding: 16px; }
 .card h2 { font-size: 1.1rem; margin: 0 0 12px; }
-.feed { max-height: 180px; overflow: auto; }
+.feed { max-height: 220px; overflow: auto; }
 
 .entry {
   border-top: 1px solid #33505b;
@@ -157,7 +159,14 @@ aside {
   margin-top: 4px;
 }
 
-.entry button { padding: 4px 8px; margin-left: 6px; }
+.entry .delete-marker {
+  display: block;
+  margin-top: 7px;
+  padding: 5px 10px;
+  background: #713d3a;
+  color: #fff0ed;
+  font-size: .76rem;
+}
 
 .person {
   padding: 7px 0;
@@ -224,12 +233,6 @@ aside {
   font-size: 1.2rem;
   margin: 0;
 }
-
-.close-button {
-  padding: 7px 10px;
-}
-
-.settings-dialog label { margin: 20px 0 12px; }
 
 .color-picker {
   display: flex;

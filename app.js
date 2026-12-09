@@ -1,36 +1,64 @@
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js';
 import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
-import { getDatabase, ref, set, remove, push, onValue, onChildAdded, onDisconnect } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-database.js';
+import {
+  getDatabase, ref, set, remove, push,
+  onValue, onChildAdded, onDisconnect
+} from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-database.js';
 import { firebaseConfig, iceServers } from './firebase-config.js';
 
 const $ = id => document.getElementById(id);
+
 const toast = msg => {
   $('toast').textContent = msg;
   $('toast').style.display = 'block';
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => $('toast').style.display = 'none', 5000);
 };
-const randomRoom = () => [...crypto.getRandomValues(new Uint8Array(16))]
-  .map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+
+const randomRoom = () =>
+  [...crypto.getRandomValues(new Uint8Array(16))]
+    .map(x => x.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+
 const validRoom = code => /^[A-F0-9]{32}$/.test(code);
-const roomFromHash = () => new URLSearchParams(location.hash.slice(1)).get('room')?.toUpperCase();
+
+const roomFromHash = () =>
+  new URLSearchParams(location.hash.slice(1)).get('room')?.toUpperCase();
+
+const DEFAULT_COLOR = '#0575e6';
 
 let app, auth, db, uid, room, name, map, watchId, timer;
+let color = localStorage.getItem('sar-color') || DEFAULT_COLOR;
+let joinedAt = Date.now();
+
 let peers = new Map();
 let participantNames = new Map();
+let participantColors = new Map();
 let lastPositions = new Map();
 let markerLayers = new Map();
-let records = { markers: {}, alerts: {}, deletedMarkers: {} };
+
+let records = { markers: {}, alerts: {} };
 let unsubscribers = [];
 let currentLocation = null;
 
 $('name').value = localStorage.getItem('sar-name') || '';
+$('settingsColor').value = validColor(color) ? color : DEFAULT_COLOR;
+$('colorValue').textContent = $('settingsColor').value.toUpperCase();
+
 const pending = roomFromHash();
-if (pending && validRoom(pending)) $('roomInput').value = pending;
+if (pending && validRoom(pending)) {
+  $('roomInput').value = pending;
+}
+
+$('settingsColor').addEventListener('input', () => {
+  $('colorValue').textContent = $('settingsColor').value.toUpperCase();
+});
 
 $('create').onclick = () => start(randomRoom());
 $('join').onclick = () => start($('roomInput').value.trim().toUpperCase());
+
 $('copyLink').onclick = async () => {
   try {
     await navigator.clipboard.writeText(location.href);
@@ -39,19 +67,26 @@ $('copyLink').onclick = async () => {
     toast('Copy the address from your browser');
   }
 };
+
 $('leave').onclick = () => {
   location.hash = '';
   location.reload();
 };
+
 $('locate').onclick = () => {
-  if (currentLocation) map.setView([currentLocation.lat, currentLocation.lon], 16);
-  else toast('Waiting for GPS permission/location');
+  if (currentLocation) {
+    map.setView([currentLocation.lat, currentLocation.lon], 16);
+  } else {
+    toast('Waiting for GPS permission/location');
+  }
 };
+
 $('interval').onchange = () => startTimer();
 
 $('addMarker').onclick = () => {
   const title = prompt('Marker description:');
   if (!title?.trim()) return;
+
   const center = map.getCenter();
 
   addRecord('markers', {
@@ -83,13 +118,89 @@ $('sendAlert').onclick = () => {
   toast('Alert sent to connected peers');
 };
 
-// The same delete control is used in the marker feed and map popups.
+$('saveSettings').onclick = saveSettings;
+
+function validColor(value) {
+  return /^#[0-9a-fA-F]{6}$/.test(value || '');
+}
+
+function saveSettings() {
+  const newName = $('settingsName').value.trim().slice(0, 30);
+  const newColor = $('settingsColor').value;
+
+  if (!newName) {
+    toast('Please enter a display name');
+    $('settingsName').focus();
+    return;
+  }
+
+  if (!validColor(newColor)) {
+    toast('Please choose a valid dot color');
+    return;
+  }
+
+  name = newName;
+  color = newColor.toLowerCase();
+
+  localStorage.setItem('sar-name', name);
+  localStorage.setItem('sar-color', color);
+
+  // Update the participant's Firebase presence record.
+  if (db && room && uid) {
+    set(ref(db, `rooms/${room}/participants/${uid}`), {
+      name,
+      color,
+      joined: joinedAt
+    }).catch(error => {
+      console.error('Settings update failed', error);
+      toast('Could not update shared settings: ' + error.message);
+    });
+  }
+
+  participantNames.set(uid, name);
+  participantColors.set(uid, color);
+
+  // Update our map dot immediately.
+  if (currentLocation) {
+    updateLocation(uid, name, {
+      ...currentLocation,
+      color
+    });
+  }
+
+  // Let connected peers update immediately as well.
+  broadcast({
+    type: 'profile',
+    name,
+    color
+  });
+
+  sendMyLocation();
+  renderParticipants();
+
+  toast('Settings saved');
+}
+
 document.addEventListener('click', event => {
   const button = event.target.closest('[data-delete-marker]');
   if (!button) return;
+
   event.preventDefault();
   event.stopPropagation();
-  deleteMarker(button.dataset.deleteMarker);
+
+  const id = button.dataset.deleteMarker;
+  const marker = records.markers[id];
+
+  if (!marker) return;
+
+  if (!confirm(`Delete this marker?\n\n"${marker.text}"`)) return;
+
+  delete records.markers[id];
+  localStorage.setItem('sar-room-' + room, JSON.stringify(records));
+  renderRecords();
+
+  broadcast({ type: 'delete-marker', id });
+  toast('Marker removed');
 });
 
 async function start(code) {
@@ -99,10 +210,19 @@ async function start(code) {
   }
 
   name = $('name').value.trim().slice(0, 30) || 'Searcher';
-  localStorage.setItem('sar-name', name);
+  color = validColor(localStorage.getItem('sar-color'))
+    ? localStorage.getItem('sar-color')
+    : DEFAULT_COLOR;
 
-  if (!firebaseConfig.apiKey || firebaseConfig.apiKey === 'REPLACE_ME' || firebaseConfig.apiKey === 'YOUR_API_KEY') {
-    toast('Firebase is not configured. Check firebase-config.js');
+  localStorage.setItem('sar-name', name);
+  localStorage.setItem('sar-color', color);
+
+  if (
+    !firebaseConfig.apiKey ||
+    firebaseConfig.apiKey === 'REPLACE_ME' ||
+    firebaseConfig.apiKey === 'YOUR_API_KEY'
+  ) {
+    toast('Firebase is not configured. See firebase-config.js');
     return;
   }
 
@@ -116,91 +236,50 @@ async function start(code) {
     const credential = await signInAnonymously(auth);
     uid = credential.user.uid;
     room = code;
+    joinedAt = Date.now();
 
     location.hash = 'room=' + room;
     $('roomCode').textContent = room;
     $('lobby').hidden = true;
     $('session').hidden = false;
 
+    $('settingsName').value = name;
+    $('settingsColor').value = color;
+    $('colorValue').textContent = color.toUpperCase();
+
     setupMap();
 
-    const saved = JSON.parse(
+    records = JSON.parse(
       localStorage.getItem('sar-room-' + room) ||
-      '{"markers":{},"alerts":{},"deletedMarkers":{}}'
+      '{"markers":{},"alerts":{}}'
     );
 
-    records = {
-      markers: saved.markers || {},
-      alerts: saved.alerts || {},
-      deletedMarkers: saved.deletedMarkers || {}
-    };
-
-    for (const id of Object.keys(records.deletedMarkers)) {
-      delete records.markers[id];
-    }
-
-    saveRecords();
     renderRecords();
 
     const mine = ref(db, `rooms/${room}/participants/${uid}`);
+
     await onDisconnect(mine).remove();
-    await set(mine, { name, joined: Date.now() });
 
-    // Firebase is authoritative for marker history and marker deletions.
-    const sharedMarkers = ref(db, `rooms/${room}/markers`);
-
-    unsubscribers.push(onValue(sharedMarkers, snapshot => {
-      const savedMarkers = snapshot.val() || {};
-
-      for (const item of Object.values(savedMarkers)) {
-        if (item?.id) addRecord('markers', item, false, false);
-      }
-
-      // Migrate markers saved by earlier versions of the app.
-      for (const item of Object.values(records.markers)) {
-        if (item?.id && !savedMarkers[item.id] && !records.deletedMarkers[item.id]) {
-          set(ref(db, `rooms/${room}/markers/${item.id}`), item)
-            .catch(e => console.error('Marker migration failed', e));
-        }
-      }
-    }));
-
-    const markerDeletions = ref(db, `rooms/${room}/markerDeletions`);
-
-    unsubscribers.push(onValue(markerDeletions, snapshot => {
-      const savedDeletions = snapshot.val() || {};
-
-      for (const [id, deletion] of Object.entries(savedDeletions)) {
-        applyMarkerDeletion(id, deletion, false, false);
-
-        // Tombstones are authoritative; remove any leftover marker record.
-        remove(ref(db, `rooms/${room}/markers/${id}`))
-          .catch(e => console.error('Marker cleanup failed', e));
-      }
-
-      // Carry forward deletion records from browsers used before this update.
-      for (const [id, deletion] of Object.entries(records.deletedMarkers)) {
-        if (!savedDeletions[id]) {
-          set(ref(db, `rooms/${room}/markerDeletions/${id}`), deletion)
-            .then(() => remove(ref(db, `rooms/${room}/markers/${id}`)))
-            .catch(e => console.error('Deletion migration failed', e));
-        }
-      }
-    }));
+    await set(mine, {
+      name,
+      color,
+      joined: joinedAt
+    });
 
     const sharedAlerts = ref(db, `rooms/${room}/alerts`);
 
     unsubscribers.push(onValue(sharedAlerts, snapshot => {
-      const savedAlerts = snapshot.val() || {};
+      const saved = snapshot.val() || {};
 
-      for (const item of Object.values(savedAlerts)) {
+      for (const item of Object.values(saved)) {
         if (item?.id) addRecord('alerts', item, false, false);
       }
 
+      // Migrate locally stored alerts to Firebase.
       for (const item of Object.values(records.alerts)) {
-        if (item?.id && !savedAlerts[item.id]) {
+        if (!saved[item.id]) {
           set(ref(db, `rooms/${room}/alerts/${item.id}`), item)
-            .catch(e => console.error('Alert migration failed', e));
+            .catch(error => console.error('Alert migration failed', error));
         }
       }
     }));
@@ -211,8 +290,30 @@ async function start(code) {
       const users = snapshot.val() || {};
 
       participantNames = new Map(
-        Object.entries(users).map(([id, p]) => [id, p.name])
+        Object.entries(users).map(([id, participant]) => [
+          id,
+          participant.name || 'Searcher'
+        ])
       );
+
+      participantColors = new Map(
+        Object.entries(users).map(([id, participant]) => [
+          id,
+          validColor(participant.color) ? participant.color : DEFAULT_COLOR
+        ])
+      );
+
+      // Refresh existing map dots when a participant changes their color.
+      for (const [id, pos] of lastPositions.entries()) {
+        updateLocation(
+          id,
+          participantNames.get(id) || 'Searcher',
+          {
+            ...pos,
+            color: participantColors.get(id) || DEFAULT_COLOR
+          }
+        );
+      }
 
       for (const id of Object.keys(users)) {
         if (id !== uid && !peers.has(id)) makePeer(id);
@@ -235,8 +336,8 @@ async function start(code) {
         if (signal.from !== uid && participantNames.has(signal.from)) {
           await receiveSignal(signal);
         }
-      } catch (e) {
-        console.error('Signal error', e);
+      } catch (error) {
+        console.error('Signal error', error);
       } finally {
         remove(snapshot.ref).catch(console.error);
       }
@@ -246,9 +347,9 @@ async function start(code) {
     startLocation();
     startTimer();
 
-  } catch (e) {
-    console.error(e);
-    toast('Connection failed: ' + e.message);
+  } catch (error) {
+    console.error(error);
+    toast('Connection failed: ' + error.message);
     $('create').disabled = $('join').disabled = false;
   }
 }
@@ -270,20 +371,28 @@ function startLocation() {
     return;
   }
 
-  watchId = navigator.geolocation.watchPosition(p => {
+  watchId = navigator.geolocation.watchPosition(position => {
     const first = !currentLocation;
 
     currentLocation = {
-      lat: p.coords.latitude,
-      lon: p.coords.longitude,
-      ts: Date.now()
+      lat: position.coords.latitude,
+      lon: position.coords.longitude,
+      ts: Date.now(),
+      color
     };
 
     updateLocation(uid, name, currentLocation);
 
-    if (first) map.setView([currentLocation.lat, currentLocation.lon], 15);
+    if (first) {
+      map.setView(
+        [currentLocation.lat, currentLocation.lon],
+        15
+      );
+    }
 
-  }, e => toast('Location: ' + e.message), {
+  }, error => {
+    toast('Location: ' + error.message);
+  }, {
     enableHighAccuracy: true,
     maximumAge: 15000,
     timeout: 20000
@@ -298,7 +407,12 @@ function startTimer() {
 
 function sendMyLocation() {
   if (currentLocation) {
-    broadcast({ type: 'location', name, ...currentLocation });
+    broadcast({
+      type: 'location',
+      name,
+      color,
+      ...currentLocation
+    });
   }
 
   renderParticipants();
@@ -307,18 +421,28 @@ function sendMyLocation() {
 function updateLocation(id, label, pos) {
   lastPositions.set(id, pos);
 
+  const dotColor = validColor(pos.color)
+    ? pos.color
+    : participantColors.get(id) || DEFAULT_COLOR;
+
   let layer = markerLayers.get(id);
 
   if (!layer) {
     layer = L.circleMarker([pos.lat, pos.lon], {
       radius: 9,
-      color: id === uid ? '#0575e6' : '#f08730',
-      fillOpacity: 0.85
+      color: dotColor,
+      fillColor: dotColor,
+      fillOpacity: 0.9,
+      weight: 2
     }).addTo(map);
 
     markerLayers.set(id, layer);
   } else {
     layer.setLatLng([pos.lat, pos.lon]);
+    layer.setStyle({
+      color: dotColor,
+      fillColor: dotColor
+    });
   }
 
   layer.bindPopup(
@@ -328,54 +452,59 @@ function updateLocation(id, label, pos) {
   renderParticipants();
 }
 
-function escapeHTML(s) {
-  return String(s).replace(/[&<>"']/g, c => ({
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
     '&': '&amp;',
     '<': '&lt;',
     '>': '&gt;',
     '"': '&quot;',
     "'": '&#39;'
-  }[c]));
+  }[char]));
 }
 
 function renderParticipants() {
-  const rows = [...participantNames.entries()].map(([id, n]) => {
+  const rows = [...participantNames.entries()].map(([id, participantName]) => {
     const pos = lastPositions.get(id);
     const stale = !pos || Date.now() - pos.ts > 120000;
+    const dotColor = participantColors.get(id) || DEFAULT_COLOR;
 
     return `<div class="person">
-      <span class="dot ${stale ? 'stale' : ''}"></span>
-      ${escapeHTML(n)}${id === uid ? ' (you)' : ''}
-      <small> ${pos
+      <span class="dot ${stale ? 'stale' : ''}"
+        style="--participant-color:${dotColor}"></span>
+      ${escapeHTML(participantName)}${id === uid ? ' (you)' : ''}
+      <small>${pos
         ? 'Location ' + Math.round((Date.now() - pos.ts) / 1000) + 's ago'
         : 'Location pending'}</small>
     </div>`;
   });
 
   $('count').textContent = participantNames.size;
-  $('participants').innerHTML = rows.join('') || 'Waiting for participants';
-}
-
-function saveRecords() {
-  localStorage.setItem('sar-room-' + room, JSON.stringify(records));
+  $('participants').innerHTML =
+    rows.join('') || 'Waiting for participants';
 }
 
 function addRecord(kind, item, relay = true, persist = true) {
   if (!item?.id || !records[kind]) return;
-  if (kind === 'markers' && records.deletedMarkers[item.id]) return;
   if (records[kind][item.id]) return;
 
   records[kind][item.id] = item;
-  saveRecords();
+
+  localStorage.setItem('sar-room-' + room, JSON.stringify(records));
   renderRecords();
 
-  if (relay) broadcast({ type: 'record', kind, item });
+  if (relay) {
+    broadcast({ type: 'record', kind, item });
+  }
 
-  if (persist && db && room && (kind === 'markers' || kind === 'alerts')) {
-    set(ref(db, `rooms/${room}/${kind}/${item.id}`), item)
-      .catch(e => {
-        console.error(`${kind} persistence failed`, e);
-        toast(`${kind === 'markers' ? 'Marker' : 'Alert'} could not be saved to Firebase: ${e.message}`);
+  // Alerts are persisted centrally in Firebase.
+  if (persist && kind === 'alerts' && db && room) {
+    set(ref(db, `rooms/${room}/alerts/${item.id}`), item)
+      .then(() => {
+        if (relay) toast('Alert saved to shared search history');
+      })
+      .catch(error => {
+        console.error('Alert persistence failed', error);
+        toast('Alert broadcast, but Firebase save failed: ' + error.message);
       });
   }
 
@@ -384,111 +513,46 @@ function addRecord(kind, item, relay = true, persist = true) {
   }
 }
 
-async function deleteMarker(id) {
-  const marker = records.markers[id];
-  if (!marker || records.deletedMarkers[id]) return;
-
-  if (!confirm(`Delete this marker?\n\n"${marker.text}"\n\nThis will remove it for everyone in the search.`)) {
-    return;
-  }
-
-  const deletion = { by: name, ts: Date.now() };
-
-  try {
-    // Write the permanent tombstone first. It prevents stale copies being re-added.
-    await set(ref(db, `rooms/${room}/markerDeletions/${id}`), deletion);
-    await remove(ref(db, `rooms/${room}/markers/${id}`));
-
-    applyMarkerDeletion(id, deletion, false, false);
-    broadcast({ type: 'marker-delete', id, deletion });
-
-    toast('Marker deleted for everyone');
-
-  } catch (e) {
-    console.error('Marker deletion failed', e);
-    toast('Could not delete marker for everyone: ' + e.message);
-  }
-}
-
-function applyMarkerDeletion(id, deletion, relay = false, persist = true) {
-  if (!id) return;
-
-  const alreadyDeleted = Boolean(records.deletedMarkers[id]);
-
-  records.deletedMarkers[id] = records.deletedMarkers[id] ||
-    deletion || { by: 'Searcher', ts: Date.now() };
-
-  delete records.markers[id];
-
-  saveRecords();
-  renderRecords();
-
-  if (!alreadyDeleted && persist && db && room) {
-    set(ref(db, `rooms/${room}/markerDeletions/${id}`), records.deletedMarkers[id])
-      .then(() => remove(ref(db, `rooms/${room}/markers/${id}`)))
-      .catch(e => {
-        console.error('Marker deletion sync failed', e);
-        toast('Marker deletion could not be saved to Firebase: ' + e.message);
-      });
-  }
-
-  if (relay && !alreadyDeleted) {
-    broadcast({
-      type: 'marker-delete',
-      id,
-      deletion: records.deletedMarkers[id]
-    });
-  }
-}
-
 function renderRecords() {
-  // Participant location markers use markerLayers and are not touched here.
   for (const layer of (renderRecords.markers || [])) {
     map.removeLayer(layer);
   }
+
   renderRecords.markers = [];
 
-  const ms = Object.values(records.markers)
-    .filter(m => !records.deletedMarkers[m.id])
+  const markers = Object.values(records.markers)
     .sort((a, b) => a.ts - b.ts);
 
-  for (const m of ms) {
-    const layer = L.marker([m.lat, m.lon]).addTo(map);
-
-    layer.bindPopup(`
-      <b>${escapeHTML(m.text)}</b><br>
-      ${escapeHTML(m.by)}
-      <br>
-      <button type="button" data-delete-marker="${escapeHTML(m.id)}">
-        Delete marker
-      </button>
-    `);
+  for (const marker of markers) {
+    const layer = L.marker([marker.lat, marker.lon])
+      .addTo(map)
+      .bindPopup(
+        `<b>${escapeHTML(marker.text)}</b><br>${escapeHTML(marker.by)}`
+      );
 
     renderRecords.markers.push(layer);
   }
 
-  $('markers').innerHTML = ms.slice().reverse().map(m => `
+  $('markers').innerHTML = markers.slice().reverse().map(marker => `
     <div class="entry">
-      📍 ${escapeHTML(m.text)}
-      <small>${escapeHTML(m.by)} · ${new Date(m.ts).toLocaleTimeString()}</small>
-      <button type="button" data-delete-marker="${escapeHTML(m.id)}">
-        Delete
-      </button>
+      📍 ${escapeHTML(marker.text)}
+      <small>${escapeHTML(marker.by)} · ${new Date(marker.ts).toLocaleTimeString()}</small>
     </div>
   `).join('') || '<p class="hint">No markers yet</p>';
 
   $('alerts').innerHTML = Object.values(records.alerts)
     .sort((a, b) => b.ts - a.ts)
-    .map(a => `
+    .map(alert => `
       <div class="entry">
-        ⚠ ${escapeHTML(a.text)}
-        <small>${escapeHTML(a.by)} · ${new Date(a.ts).toLocaleTimeString()}</small>
+        ⚠ ${escapeHTML(alert.text)}
+        <small>${escapeHTML(alert.by)} · ${new Date(alert.ts).toLocaleTimeString()}</small>
       </div>
     `).join('') || '<p class="hint">No alerts yet</p>';
 }
 
 function makePeer(id) {
   const pc = new RTCPeerConnection({ iceServers });
+
   const state = {
     pc,
     channel: null,
@@ -498,8 +562,10 @@ function makePeer(id) {
 
   peers.set(id, state);
 
-  pc.onicecandidate = e => {
-    if (e.candidate) signal(id, 'ice', e.candidate.toJSON());
+  pc.onicecandidate = event => {
+    if (event.candidate) {
+      signal(id, 'ice', event.candidate.toJSON());
+    }
   };
 
   pc.onconnectionstatechange = () => {
@@ -508,7 +574,7 @@ function makePeer(id) {
     }
   };
 
-  pc.ondatachannel = e => attachChannel(id, e.channel);
+  pc.ondatachannel = event => attachChannel(id, event.channel);
 
   // Stable deterministic initiator prevents simultaneous offers.
   if (uid < id) {
@@ -519,8 +585,8 @@ function makePeer(id) {
       try {
         await pc.setLocalDescription(await pc.createOffer());
         await signal(id, 'offer', pc.localDescription);
-      } catch (e) {
-        console.error(e);
+      } catch (error) {
+        console.error(error);
       }
     })();
   }
@@ -535,23 +601,53 @@ function attachChannel(id, channel) {
   channel.onopen = () => {
     send(id, { type: 'sync', records });
     sendMyLocation();
+
     toast('Peer connected: ' + (participantNames.get(id) || 'Searcher'));
   };
 
-  channel.onmessage = e => {
+  channel.onmessage = event => {
     try {
-      const message = JSON.parse(e.data);
+      const message = JSON.parse(event.data);
 
       if (
         message.type === 'location' &&
         Number.isFinite(message.lat) &&
         Number.isFinite(message.lon)
       ) {
+        if (message.name) participantNames.set(id, message.name);
+        if (validColor(message.color)) {
+          participantColors.set(id, message.color);
+        }
+
         updateLocation(
           id,
-          participantNames.get(id) || message.name,
-          { lat: message.lat, lon: message.lon, ts: message.ts }
+          participantNames.get(id) || message.name || 'Searcher',
+          {
+            lat: message.lat,
+            lon: message.lon,
+            ts: message.ts,
+            color: message.color
+          }
         );
+      }
+
+      if (message.type === 'profile') {
+        if (message.name) participantNames.set(id, message.name);
+        if (validColor(message.color)) {
+          participantColors.set(id, message.color);
+        }
+
+        const position = lastPositions.get(id);
+
+        if (position) {
+          updateLocation(
+            id,
+            message.name || 'Searcher',
+            { ...position, color: message.color }
+          );
+        }
+
+        renderParticipants();
       }
 
       if (
@@ -562,18 +658,13 @@ function attachChannel(id, channel) {
         addRecord(message.kind, message.item, false);
       }
 
-      if (message.type === 'marker-delete' && message.id) {
-        applyMarkerDeletion(message.id, message.deletion, true, true);
+      if (message.type === 'delete-marker' && message.id) {
+        delete records.markers[message.id];
+        localStorage.setItem('sar-room-' + room, JSON.stringify(records));
+        renderRecords();
       }
 
       if (message.type === 'sync') {
-        // Apply deletions before old marker copies to prevent resurrection.
-        for (const [markerId, deletion] of Object.entries(
-          message.records?.deletedMarkers || {}
-        )) {
-          applyMarkerDeletion(markerId, deletion, true, true);
-        }
-
         for (const kind of ['markers', 'alerts']) {
           for (const item of Object.values(message.records?.[kind] || {})) {
             if (item?.id) addRecord(kind, item, false);
@@ -581,8 +672,8 @@ function attachChannel(id, channel) {
         }
       }
 
-    } catch (err) {
-      console.error(err);
+    } catch (error) {
+      console.error(error);
     }
   };
 }
@@ -621,8 +712,11 @@ async function receiveSignal(signalMessage) {
     await flushIce(state);
 
   } else if (signalMessage.type === 'ice') {
-    if (state.remoteReady) await pc.addIceCandidate(payload);
-    else state.pending.push(payload);
+    if (state.remoteReady) {
+      await pc.addIceCandidate(payload);
+    } else {
+      state.pending.push(payload);
+    }
   }
 }
 
@@ -630,18 +724,22 @@ async function flushIce(state) {
   for (const candidate of state.pending) {
     await state.pc.addIceCandidate(candidate);
   }
+
   state.pending = [];
 }
 
 function send(id, message) {
   const channel = peers.get(id)?.channel;
+
   if (channel?.readyState === 'open') {
     channel.send(JSON.stringify(message));
   }
 }
 
 function broadcast(message) {
-  for (const id of peers.keys()) send(id, message);
+  for (const id of peers.keys()) {
+    send(id, message);
+  }
 }
 
 function closePeer(id) {
@@ -653,6 +751,7 @@ function closePeer(id) {
   peers.delete(id);
 
   const layer = markerLayers.get(id);
+
   if (layer) {
     map.removeLayer(layer);
     markerLayers.delete(id);
@@ -663,9 +762,17 @@ function closePeer(id) {
 }
 
 window.addEventListener('pagehide', () => {
-  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  if (watchId != null) {
+    navigator.geolocation.clearWatch(watchId);
+  }
+
   clearInterval(timer);
 
-  for (const id of [...peers.keys()]) closePeer(id);
-  for (const unsubscribe of unsubscribers) unsubscribe();
+  for (const id of [...peers.keys()]) {
+    closePeer(id);
+  }
+
+  for (const unsubscribe of unsubscribers) {
+    unsubscribe();
+  }
 });

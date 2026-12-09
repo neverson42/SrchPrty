@@ -344,15 +344,91 @@ function addRecord(kind, item, relay = true, persist = true) {
   }
   if (kind === 'alerts' && !relay) toast('⚠ ALERT: ' + item.text);
 }
+
 function renderRecords() {
-  for (const layer of (renderRecords.markers || [])) map.removeLayer(layer);
-  renderRecords.markers = [];
-  const markers = Object.values(records.markers).sort((a, b) => a.ts - b.ts);
-  for (const marker of markers) {
-    const layer = L.marker([marker.lat, marker.lon]).addTo(map)
-      .bindPopup(`<b>${escapeHTML(marker.text)}</b><br>${escapeHTML(marker.by)}`);
-    renderRecords.markers.push(layer);
+  // Remove old map marker layers safely.
+  for (const layer of (renderRecords.markers || [])) {
+    if (map && map.hasLayer(layer)) map.removeLayer(layer);
   }
+  renderRecords.markers = [];
+
+  const markers = Object.values(records.markers)
+    .sort((a, b) => a.ts - b.ts);
+
+  for (const marker of markers) {
+    if (map) {
+      const layer = L.marker([marker.lat, marker.lon])
+        .addTo(map)
+        .bindPopup(
+          `<b>${escapeHTML(marker.text)}</b><br>${escapeHTML(marker.by)}`
+        );
+      renderRecords.markers.push(layer);
+    }
+  }
+
+  // Build marker entries using DOM elements rather than HTML strings.
+  const markerContainer = $('markers');
+  markerContainer.replaceChildren();
+
+  if (!markers.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'No markers yet';
+    markerContainer.appendChild(empty);
+  } else {
+    markers.slice().reverse().forEach(marker => {
+      const entry = document.createElement('div');
+      entry.className = 'entry';
+
+      const description = document.createElement('div');
+      description.textContent = '📍 ' + marker.text;
+
+      const details = document.createElement('small');
+      details.textContent =
+        `${marker.by} · ${new Date(marker.ts).toLocaleTimeString()}`;
+
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'delete-marker';
+      button.dataset.deleteMarker = marker.id;
+      button.textContent = 'Delete';
+      button.setAttribute('aria-label', `Delete marker: ${marker.text}`);
+
+      entry.append(description, details, button);
+      markerContainer.appendChild(entry);
+    });
+  }
+
+  // Render alerts.
+  const alertContainer = $('alerts');
+  alertContainer.replaceChildren();
+
+  const alerts = Object.values(records.alerts)
+    .sort((a, b) => b.ts - a.ts);
+
+  if (!alerts.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'No alerts yet';
+    alertContainer.appendChild(empty);
+  } else {
+    alerts.forEach(alert => {
+      const entry = document.createElement('div');
+      entry.className = 'entry';
+
+      const description = document.createElement('div');
+      description.textContent = '⚠ ' + alert.text;
+
+      const details = document.createElement('small');
+      details.textContent =
+        `${alert.by} · ${new Date(alert.ts).toLocaleTimeString()}`;
+
+      entry.append(description, details);
+      alertContainer.appendChild(entry);
+    });
+  }
+}
+
   $('markers').innerHTML = markers.slice().reverse().map(marker =>
     `<div class="entry">📍 ${escapeHTML(marker.text)}<small>${escapeHTML(marker.by)} · ${new Date(marker.ts).toLocaleTimeString()}</small><button type="button" class="secondary" data-delete-marker="${escapeHTML(marker.id)}">Delete</button></div>`
   ).join('') || '<p class="hint">No markers yet</p>';

@@ -23,12 +23,10 @@
     <section id="lobby" class="panel lobby">
       <h1>Coordinate a search.</h1>
       <p>Private room link. Shared locations, markers and alerts. No accounts to create.</p>
-
       <label>
         Your display name
         <input id="name" maxlength="30" placeholder="e.g. Searcher" autocomplete="nickname">
       </label>
-
       <div class="buttons">
         <button id="create">Create search</button>
         <span>or</span>
@@ -37,14 +35,13 @@
           <button id="join">Join</button>
         </div>
       </div>
-
       <p class="hint">Participants must have internet access. Browser background tracking and notifications are not guaranteed.</p>
     </section>
 
     <section id="session" hidden>
       <div class="toolbar">
         <div><b>Room</b> <code id="roomCode"></code></div>
-        <button id="settings" class="secondary" aria-label="Settings" title="Settings">⚙ Settings</button>
+        <button id="settings" class="secondary">⚙ Settings</button>
         <button id="copyLink" class="secondary">Copy invite link</button>
         <button id="leave" class="secondary">Leave</button>
       </div>
@@ -62,7 +59,6 @@
           <div class="card">
             <h2>Team <span id="count">1</span></h2>
             <div id="participants"></div>
-
             <label>
               Location update interval
               <select id="interval">
@@ -72,7 +68,6 @@
                 <option value="300000">5 minutes</option>
               </select>
             </label>
-
             <p class="hint">Location sharing runs while this page remains active. Keep it open for best results.</p>
           </div>
 
@@ -95,14 +90,12 @@
   <dialog id="settingsDialog" class="settings-dialog">
     <div class="dialog-header">
       <h2>Participant settings</h2>
-      <button id="closeSettings" class="secondary close-button" aria-label="Close">✕</button>
+      <button id="closeSettings" class="secondary">✕</button>
     </div>
-
     <label>
       Display name
       <input id="settingsName" maxlength="30" autocomplete="nickname">
     </label>
-
     <label>
       Map dot color
       <div class="color-picker">
@@ -110,9 +103,7 @@
         <span id="colorValue">#0575E6</span>
       </div>
     </label>
-
     <p class="hint">Your name and color are shared with everyone in this search.</p>
-
     <div class="dialog-actions">
       <button id="cancelSettings" class="secondary">Cancel</button>
       <button id="saveSettings">Save changes</button>

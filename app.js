@@ -1,14 +1,10 @@
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js';
 import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
-import {
-  getDatabase, ref, set, remove, push,
-  onValue, onChildAdded, onDisconnect
-} from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-database.js';
+import { getDatabase, ref, set, remove, push, onValue, onChildAdded, onDisconnect } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-database.js';
 import { firebaseConfig, iceServers } from './firebase-config.js';
 
 const $ = id => document.getElementById(id);
-
 const toast = msg => {
   $('toast').textContent = msg;
   $('toast').style.display = 'block';
@@ -23,38 +19,24 @@ const randomRoom = () =>
     .toUpperCase();
 
 const validRoom = code => /^[A-F0-9]{32}$/.test(code);
+const roomFromHash = () => new URLSearchParams(location.hash.slice(1)).get('room')?.toUpperCase();
+const normalizeColor = color => /^#[0-9a-fA-F]{6}$/.test(color || '') ? color : '#0575e6';
 
-const roomFromHash = () =>
-  new URLSearchParams(location.hash.slice(1)).get('room')?.toUpperCase();
-
-const DEFAULT_COLOR = '#0575e6';
-
-let app, auth, db, uid, room, name, map, watchId, timer;
-let color = localStorage.getItem('sar-color') || DEFAULT_COLOR;
-let joinedAt = Date.now();
-
+let app, auth, db, uid, room, name, color, joinedAt;
+let map, selfMarker, watchId, timer;
 let peers = new Map();
 let participantNames = new Map();
 let participantColors = new Map();
 let lastPositions = new Map();
 let markerLayers = new Map();
-
 let records = { markers: {}, alerts: {} };
 let unsubscribers = [];
+
 let currentLocation = null;
 
 $('name').value = localStorage.getItem('sar-name') || '';
-$('settingsColor').value = validColor(color) ? color : DEFAULT_COLOR;
-$('colorValue').textContent = $('settingsColor').value.toUpperCase();
-
 const pending = roomFromHash();
-if (pending && validRoom(pending)) {
-  $('roomInput').value = pending;
-}
-
-$('settingsColor').addEventListener('input', () => {
-  $('colorValue').textContent = $('settingsColor').value.toUpperCase();
-});
+if (pending && validRoom(pending)) $('roomInput').value = pending;
 
 $('create').onclick = () => start(randomRoom());
 $('join').onclick = () => start($('roomInput').value.trim().toUpperCase());
@@ -74,11 +56,8 @@ $('leave').onclick = () => {
 };
 
 $('locate').onclick = () => {
-  if (currentLocation) {
-    map.setView([currentLocation.lat, currentLocation.lon], 16);
-  } else {
-    toast('Waiting for GPS permission/location');
-  }
+  if (currentLocation) map.setView([currentLocation.lat, currentLocation.lon], 16);
+  else toast('Waiting for GPS permission/location');
 };
 
 $('interval').onchange = () => startTimer();
@@ -87,13 +66,12 @@ $('addMarker').onclick = () => {
   const title = prompt('Marker description:');
   if (!title?.trim()) return;
 
-  const center = map.getCenter();
-
+  const c = map.getCenter();
   addRecord('markers', {
     id: crypto.randomUUID(),
     by: name,
-    lat: center.lat,
-    lon: center.lng,
+    lat: c.lat,
+    lon: c.lng,
     text: title.trim().slice(0, 200),
     ts: Date.now()
   });
@@ -118,90 +96,63 @@ $('sendAlert').onclick = () => {
   toast('Alert sent to connected peers');
 };
 
-$('saveSettings').onclick = saveSettings;
+// Settings modal
+$('settings').onclick = () => {
+  $('settingsName').value = name || '';
+  $('settingsColor').value = color || '#0575e6';
+  $('colorValue').textContent = $('settingsColor').value.toUpperCase();
+  $('settingsDialog').showModal();
+};
 
-function validColor(value) {
-  return /^#[0-9a-fA-F]{6}$/.test(value || '');
-}
+$('settingsColor').oninput = () => {
+  $('colorValue').textContent = $('settingsColor').value.toUpperCase();
+};
 
-function saveSettings() {
-  const newName = $('settingsName').value.trim().slice(0, 30);
-  const newColor = $('settingsColor').value;
+$('closeSettings').onclick = () => $('settingsDialog').close();
+$('cancelSettings').onclick = () => $('settingsDialog').close();
 
-  if (!newName) {
-    toast('Please enter a display name');
-    $('settingsName').focus();
-    return;
-  }
+$('saveSettings').onclick = async () => {
+  const newName = $('settingsName').value.trim().slice(0, 30) || 'Searcher';
+  const newColor = normalizeColor($('settingsColor').value);
 
-  if (!validColor(newColor)) {
-    toast('Please choose a valid dot color');
-    return;
-  }
+  try {
+    name = newName;
+    color = newColor;
 
-  name = newName;
-  color = newColor.toLowerCase();
+    localStorage.setItem('sar-name', name);
+    localStorage.setItem('sar-color', color);
 
-  localStorage.setItem('sar-name', name);
-  localStorage.setItem('sar-color', color);
+    participantNames.set(uid, name);
+    participantColors.set(uid, color);
 
-  // Update the participant's Firebase presence record.
-  if (db && room && uid) {
-    set(ref(db, `rooms/${room}/participants/${uid}`), {
+    // Update our participant record in Firebase.
+    await set(ref(db, `rooms/${room}/participants/${uid}`), {
       name,
       color,
       joined: joinedAt
-    }).catch(error => {
-      console.error('Settings update failed', error);
-      toast('Could not update shared settings: ' + error.message);
     });
+
+    // Immediately update our own map dot and Team list.
+    if (currentLocation) {
+      updateLocation(uid, name, currentLocation, color);
+    } else {
+      updateParticipantDot(uid);
+      renderParticipants();
+    }
+
+    // Immediately tell every connected peer about the changes.
+    broadcast({ type: 'identity', name, color });
+
+    // Also include the new identity in the next location update.
+    sendMyLocation();
+
+    $('settingsDialog').close();
+    toast('Settings updated and shared with the team');
+  } catch (e) {
+    console.error('Settings update failed:', e);
+    toast('Could not save settings: ' + e.message);
   }
-
-  participantNames.set(uid, name);
-  participantColors.set(uid, color);
-
-  // Update our map dot immediately.
-  if (currentLocation) {
-    updateLocation(uid, name, {
-      ...currentLocation,
-      color
-    });
-  }
-
-  // Let connected peers update immediately as well.
-  broadcast({
-    type: 'profile',
-    name,
-    color
-  });
-
-  sendMyLocation();
-  renderParticipants();
-
-  toast('Settings saved');
-}
-
-document.addEventListener('click', event => {
-  const button = event.target.closest('[data-delete-marker]');
-  if (!button) return;
-
-  event.preventDefault();
-  event.stopPropagation();
-
-  const id = button.dataset.deleteMarker;
-  const marker = records.markers[id];
-
-  if (!marker) return;
-
-  if (!confirm(`Delete this marker?\n\n"${marker.text}"`)) return;
-
-  delete records.markers[id];
-  localStorage.setItem('sar-room-' + room, JSON.stringify(records));
-  renderRecords();
-
-  broadcast({ type: 'delete-marker', id });
-  toast('Marker removed');
-});
+};
 
 async function start(code) {
   if (!validRoom(code)) {
@@ -210,19 +161,13 @@ async function start(code) {
   }
 
   name = $('name').value.trim().slice(0, 30) || 'Searcher';
-  color = validColor(localStorage.getItem('sar-color'))
-    ? localStorage.getItem('sar-color')
-    : DEFAULT_COLOR;
+  color = normalizeColor(localStorage.getItem('sar-color'));
+  joinedAt = Date.now();
 
   localStorage.setItem('sar-name', name);
-  localStorage.setItem('sar-color', color);
 
-  if (
-    !firebaseConfig.apiKey ||
-    firebaseConfig.apiKey === 'REPLACE_ME' ||
-    firebaseConfig.apiKey === 'YOUR_API_KEY'
-  ) {
-    toast('Firebase is not configured. See firebase-config.js');
+  if (firebaseConfig.apiKey === 'REPLACE_ME') {
+    toast('Firebase is not configured. See README.md');
     return;
   }
 
@@ -236,35 +181,22 @@ async function start(code) {
     const credential = await signInAnonymously(auth);
     uid = credential.user.uid;
     room = code;
-    joinedAt = Date.now();
 
     location.hash = 'room=' + room;
     $('roomCode').textContent = room;
     $('lobby').hidden = true;
     $('session').hidden = false;
 
-    $('settingsName').value = name;
-    $('settingsColor').value = color;
-    $('colorValue').textContent = color.toUpperCase();
-
     setupMap();
 
     records = JSON.parse(
-      localStorage.getItem('sar-room-' + room) ||
-      '{"markers":{},"alerts":{}}'
+      localStorage.getItem('sar-room-' + room) || '{"markers":{},"alerts":{}}'
     );
-
     renderRecords();
 
     const mine = ref(db, `rooms/${room}/participants/${uid}`);
-
     await onDisconnect(mine).remove();
-
-    await set(mine, {
-      name,
-      color,
-      joined: joinedAt
-    });
+    await set(mine, { name, color, joined: joinedAt });
 
     const sharedAlerts = ref(db, `rooms/${room}/alerts`);
 
@@ -275,11 +207,10 @@ async function start(code) {
         if (item?.id) addRecord('alerts', item, false, false);
       }
 
-      // Migrate locally stored alerts to Firebase.
       for (const item of Object.values(records.alerts)) {
         if (!saved[item.id]) {
           set(ref(db, `rooms/${room}/alerts/${item.id}`), item)
-            .catch(error => console.error('Alert migration failed', error));
+            .catch(e => console.error('Alert migration failed', e));
         }
       }
     }));
@@ -290,30 +221,15 @@ async function start(code) {
       const users = snapshot.val() || {};
 
       participantNames = new Map(
-        Object.entries(users).map(([id, participant]) => [
-          id,
-          participant.name || 'Searcher'
-        ])
+        Object.entries(users).map(([id, p]) => [id, p.name || 'Searcher'])
       );
 
       participantColors = new Map(
-        Object.entries(users).map(([id, participant]) => [
-          id,
-          validColor(participant.color) ? participant.color : DEFAULT_COLOR
-        ])
+        Object.entries(users).map(([id, p]) => [id, normalizeColor(p.color)])
       );
 
-      // Refresh existing map dots when a participant changes their color.
-      for (const [id, pos] of lastPositions.entries()) {
-        updateLocation(
-          id,
-          participantNames.get(id) || 'Searcher',
-          {
-            ...pos,
-            color: participantColors.get(id) || DEFAULT_COLOR
-          }
-        );
-      }
+      // Update the colors of participants already visible on the map.
+      for (const id of markerLayers.keys()) updateParticipantDot(id);
 
       for (const id of Object.keys(users)) {
         if (id !== uid && !peers.has(id)) makePeer(id);
@@ -336,8 +252,8 @@ async function start(code) {
         if (signal.from !== uid && participantNames.has(signal.from)) {
           await receiveSignal(signal);
         }
-      } catch (error) {
-        console.error('Signal error', error);
+      } catch (e) {
+        console.error('Signal error', e);
       } finally {
         remove(snapshot.ref).catch(console.error);
       }
@@ -347,9 +263,9 @@ async function start(code) {
     startLocation();
     startTimer();
 
-  } catch (error) {
-    console.error(error);
-    toast('Connection failed: ' + error.message);
+  } catch (e) {
+    console.error(e);
+    toast('Connection failed: ' + e.message);
     $('create').disabled = $('join').disabled = false;
   }
 }
@@ -371,28 +287,19 @@ function startLocation() {
     return;
   }
 
-  watchId = navigator.geolocation.watchPosition(position => {
+  watchId = navigator.geolocation.watchPosition(p => {
     const first = !currentLocation;
 
     currentLocation = {
-      lat: position.coords.latitude,
-      lon: position.coords.longitude,
-      ts: Date.now(),
-      color
+      lat: p.coords.latitude,
+      lon: p.coords.longitude,
+      ts: Date.now()
     };
 
-    updateLocation(uid, name, currentLocation);
+    updateLocation(uid, name, currentLocation, color);
 
-    if (first) {
-      map.setView(
-        [currentLocation.lat, currentLocation.lon],
-        15
-      );
-    }
-
-  }, error => {
-    toast('Location: ' + error.message);
-  }, {
+    if (first) map.setView([currentLocation.lat, currentLocation.lon], 15);
+  }, e => toast('Location: ' + e.message), {
     enableHighAccuracy: true,
     maximumAge: 15000,
     timeout: 20000
@@ -406,24 +313,21 @@ function startTimer() {
 }
 
 function sendMyLocation() {
+  broadcast({ type: 'identity', name, color });
+
   if (currentLocation) {
-    broadcast({
-      type: 'location',
-      name,
-      color,
-      ...currentLocation
-    });
+    broadcast({ type: 'location', name, color, ...currentLocation });
   }
 
   renderParticipants();
 }
 
-function updateLocation(id, label, pos) {
+function updateLocation(id, label, pos, participantColor) {
   lastPositions.set(id, pos);
 
-  const dotColor = validColor(pos.color)
-    ? pos.color
-    : participantColors.get(id) || DEFAULT_COLOR;
+  const dotColor = normalizeColor(
+    participantColor || participantColors.get(id)
+  );
 
   let layer = markerLayers.get(id);
 
@@ -432,8 +336,7 @@ function updateLocation(id, label, pos) {
       radius: 9,
       color: dotColor,
       fillColor: dotColor,
-      fillOpacity: 0.9,
-      weight: 2
+      fillOpacity: 0.85
     }).addTo(map);
 
     markerLayers.set(id, layer);
@@ -452,107 +355,99 @@ function updateLocation(id, label, pos) {
   renderParticipants();
 }
 
-function escapeHTML(value) {
-  return String(value).replace(/[&<>"']/g, char => ({
+function updateParticipantDot(id) {
+  const layer = markerLayers.get(id);
+  if (!layer) return;
+
+  const dotColor = normalizeColor(participantColors.get(id));
+
+  layer.setStyle({
+    color: dotColor,
+    fillColor: dotColor
+  });
+}
+
+function escapeHTML(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
     '&': '&amp;',
     '<': '&lt;',
     '>': '&gt;',
     '"': '&quot;',
     "'": '&#39;'
-  }[char]));
+  }[c]));
 }
 
 function renderParticipants() {
-  const rows = [...participantNames.entries()].map(([id, participantName]) => {
+  const rows = [...participantNames.entries()].map(([id, n]) => {
     const pos = lastPositions.get(id);
     const stale = !pos || Date.now() - pos.ts > 120000;
-    const dotColor = participantColors.get(id) || DEFAULT_COLOR;
+    const dotColor = normalizeColor(participantColors.get(id));
 
     return `<div class="person">
-      <span class="dot ${stale ? 'stale' : ''}"
-        style="--participant-color:${dotColor}"></span>
-      ${escapeHTML(participantName)}${id === uid ? ' (you)' : ''}
-      <small>${pos
-        ? 'Location ' + Math.round((Date.now() - pos.ts) / 1000) + 's ago'
-        : 'Location pending'}</small>
+      <span class="dot ${stale ? 'stale' : ''}" style="background:${dotColor}"></span>
+      ${escapeHTML(n)}${id === uid ? ' (you)' : ''}
+      <small>${pos ? 'Location ' + Math.round((Date.now() - pos.ts) / 1000) + 's ago' : 'Location pending'}</small>
     </div>`;
   });
 
   $('count').textContent = participantNames.size;
-  $('participants').innerHTML =
-    rows.join('') || 'Waiting for participants';
+  $('participants').innerHTML = rows.join('') || 'Waiting for participants';
 }
 
 function addRecord(kind, item, relay = true, persist = true) {
-  if (!item?.id || !records[kind]) return;
   if (records[kind][item.id]) return;
 
   records[kind][item.id] = item;
-
   localStorage.setItem('sar-room-' + room, JSON.stringify(records));
   renderRecords();
 
-  if (relay) {
-    broadcast({ type: 'record', kind, item });
-  }
+  if (relay) broadcast({ type: 'record', kind, item });
 
-  // Alerts are persisted centrally in Firebase.
   if (persist && kind === 'alerts' && db && room) {
     set(ref(db, `rooms/${room}/alerts/${item.id}`), item)
       .then(() => {
         if (relay) toast('Alert saved to shared search history');
       })
-      .catch(error => {
-        console.error('Alert persistence failed', error);
-        toast('Alert broadcast, but Firebase save failed: ' + error.message);
+      .catch(e => {
+        console.error('Alert persistence failed', e);
+        toast('Alert broadcast, but Firebase save failed: ' + e.message);
       });
   }
 
-  if (kind === 'alerts' && !relay) {
-    toast('⚠ ALERT: ' + item.text);
-  }
+  if (kind === 'alerts' && !relay) toast('⚠ ALERT: ' + item.text);
 }
 
 function renderRecords() {
-  for (const layer of (renderRecords.markers || [])) {
-    map.removeLayer(layer);
-  }
-
+  for (const layer of (renderRecords.markers || [])) map.removeLayer(layer);
   renderRecords.markers = [];
 
-  const markers = Object.values(records.markers)
-    .sort((a, b) => a.ts - b.ts);
+  const ms = Object.values(records.markers).sort((a, b) => a.ts - b.ts);
 
-  for (const marker of markers) {
-    const layer = L.marker([marker.lat, marker.lon])
+  for (const m of ms) {
+    const layer = L.marker([m.lat, m.lon])
       .addTo(map)
-      .bindPopup(
-        `<b>${escapeHTML(marker.text)}</b><br>${escapeHTML(marker.by)}`
-      );
+      .bindPopup(`<b>${escapeHTML(m.text)}</b><br>${escapeHTML(m.by)}`);
 
     renderRecords.markers.push(layer);
   }
 
-  $('markers').innerHTML = markers.slice().reverse().map(marker => `
-    <div class="entry">
-      📍 ${escapeHTML(marker.text)}
-      <small>${escapeHTML(marker.by)} · ${new Date(marker.ts).toLocaleTimeString()}</small>
-    </div>
-  `).join('') || '<p class="hint">No markers yet</p>';
+  $('markers').innerHTML = ms.slice().reverse().map(m =>
+    `<div class="entry">📍 ${escapeHTML(m.text)}
+      <small>${escapeHTML(m.by)} · ${new Date(m.ts).toLocaleTimeString()}</small>
+    </div>`
+  ).join('') || '<p class="hint">No markers yet</p>';
 
   $('alerts').innerHTML = Object.values(records.alerts)
     .sort((a, b) => b.ts - a.ts)
-    .map(alert => `
-      <div class="entry">
-        ⚠ ${escapeHTML(alert.text)}
-        <small>${escapeHTML(alert.by)} · ${new Date(alert.ts).toLocaleTimeString()}</small>
-      </div>
-    `).join('') || '<p class="hint">No alerts yet</p>';
+    .map(a =>
+      `<div class="entry">⚠ ${escapeHTML(a.text)}
+        <small>${escapeHTML(a.by)} · ${new Date(a.ts).toLocaleTimeString()}</small>
+      </div>`
+    ).join('') || '<p class="hint">No alerts yet</p>';
 }
 
 function makePeer(id) {
   const pc = new RTCPeerConnection({ iceServers });
-
   const state = {
     pc,
     channel: null,
@@ -562,19 +457,15 @@ function makePeer(id) {
 
   peers.set(id, state);
 
-  pc.onicecandidate = event => {
-    if (event.candidate) {
-      signal(id, 'ice', event.candidate.toJSON());
-    }
+  pc.onicecandidate = e => {
+    if (e.candidate) signal(id, 'ice', e.candidate.toJSON());
   };
 
   pc.onconnectionstatechange = () => {
-    if (['failed', 'closed'].includes(pc.connectionState)) {
-      closePeer(id);
-    }
+    if (['failed', 'closed'].includes(pc.connectionState)) closePeer(id);
   };
 
-  pc.ondatachannel = event => attachChannel(id, event.channel);
+  pc.ondatachannel = e => attachChannel(id, e.channel);
 
   // Stable deterministic initiator prevents simultaneous offers.
   if (uid < id) {
@@ -585,95 +476,69 @@ function makePeer(id) {
       try {
         await pc.setLocalDescription(await pc.createOffer());
         await signal(id, 'offer', pc.localDescription);
-      } catch (error) {
-        console.error(error);
+      } catch (e) {
+        console.error(e);
       }
     })();
   }
 }
 
-function attachChannel(id, channel) {
+function attachChannel(id, ch) {
   const state = peers.get(id);
   if (!state) return;
 
-  state.channel = channel;
+  state.channel = ch;
 
-  channel.onopen = () => {
+  ch.onopen = () => {
     send(id, { type: 'sync', records });
+    send(id, { type: 'identity', name, color });
     sendMyLocation();
-
     toast('Peer connected: ' + (participantNames.get(id) || 'Searcher'));
   };
 
-  channel.onmessage = event => {
+  ch.onmessage = e => {
     try {
-      const message = JSON.parse(event.data);
+      const m = JSON.parse(e.data);
 
-      if (
-        message.type === 'location' &&
-        Number.isFinite(message.lat) &&
-        Number.isFinite(message.lon)
-      ) {
-        if (message.name) participantNames.set(id, message.name);
-        if (validColor(message.color)) {
-          participantColors.set(id, message.color);
-        }
+      if (m.type === 'identity') {
+        if (m.name) participantNames.set(id, String(m.name).slice(0, 30));
+        if (m.color) participantColors.set(id, normalizeColor(m.color));
 
-        updateLocation(
-          id,
-          participantNames.get(id) || message.name || 'Searcher',
-          {
-            lat: message.lat,
-            lon: message.lon,
-            ts: message.ts,
-            color: message.color
-          }
-        );
-      }
-
-      if (message.type === 'profile') {
-        if (message.name) participantNames.set(id, message.name);
-        if (validColor(message.color)) {
-          participantColors.set(id, message.color);
-        }
-
-        const position = lastPositions.get(id);
-
-        if (position) {
-          updateLocation(
-            id,
-            message.name || 'Searcher',
-            { ...position, color: message.color }
-          );
-        }
-
+        updateParticipantDot(id);
         renderParticipants();
       }
 
-      if (
-        message.type === 'record' &&
-        ['markers', 'alerts'].includes(message.kind) &&
-        message.item?.id
-      ) {
-        addRecord(message.kind, message.item, false);
+      if (m.type === 'location' &&
+          Number.isFinite(m.lat) &&
+          Number.isFinite(m.lon)) {
+
+        if (m.name) participantNames.set(id, String(m.name).slice(0, 30));
+        if (m.color) participantColors.set(id, normalizeColor(m.color));
+
+        updateLocation(
+          id,
+          participantNames.get(id) || m.name || 'Searcher',
+          { lat: m.lat, lon: m.lon, ts: m.ts },
+          participantColors.get(id)
+        );
       }
 
-      if (message.type === 'delete-marker' && message.id) {
-        delete records.markers[message.id];
-        localStorage.setItem('sar-room-' + room, JSON.stringify(records));
-        renderRecords();
+      if (m.type === 'record' &&
+          ['markers', 'alerts'].includes(m.kind) &&
+          m.item?.id) {
+        addRecord(m.kind, m.item, false);
       }
 
-      if (message.type === 'sync') {
+      if (m.type === 'sync') {
         for (const kind of ['markers', 'alerts']) {
-          for (const item of Object.values(message.records?.[kind] || {})) {
+          for (const item of Object.values(m.records?.[kind] || {})) {
             if (item?.id) addRecord(kind, item, false);
           }
         }
       }
 
-    } catch (error) {
-      console.error(error);
+    } catch (err) {
+      console.error(err);
     }
   };
 }
@@ -688,8 +553,8 @@ async function signal(target, type, payload) {
   });
 }
 
-async function receiveSignal(signalMessage) {
-  const id = signalMessage.from;
+async function receiveSignal(s) {
+  const id = s.from;
 
   if (!peers.has(id)) makePeer(id);
 
@@ -697,61 +562,47 @@ async function receiveSignal(signalMessage) {
   if (!state) return;
 
   const { pc } = state;
-  const payload = JSON.parse(signalMessage.payload);
+  const payload = JSON.parse(s.payload);
 
-  if (signalMessage.type === 'offer') {
+  if (s.type === 'offer') {
     await pc.setRemoteDescription(payload);
     state.remoteReady = true;
     await flushIce(state);
     await pc.setLocalDescription(await pc.createAnswer());
     await signal(id, 'answer', pc.localDescription);
-
-  } else if (signalMessage.type === 'answer') {
+  } else if (s.type === 'answer') {
     await pc.setRemoteDescription(payload);
     state.remoteReady = true;
     await flushIce(state);
-
-  } else if (signalMessage.type === 'ice') {
-    if (state.remoteReady) {
-      await pc.addIceCandidate(payload);
-    } else {
-      state.pending.push(payload);
-    }
+  } else if (s.type === 'ice') {
+    if (state.remoteReady) await pc.addIceCandidate(payload);
+    else state.pending.push(payload);
   }
 }
 
 async function flushIce(state) {
-  for (const candidate of state.pending) {
-    await state.pc.addIceCandidate(candidate);
-  }
-
+  for (const c of state.pending) await state.pc.addIceCandidate(c);
   state.pending = [];
 }
 
-function send(id, message) {
-  const channel = peers.get(id)?.channel;
-
-  if (channel?.readyState === 'open') {
-    channel.send(JSON.stringify(message));
-  }
+function send(id, msg) {
+  const ch = peers.get(id)?.channel;
+  if (ch?.readyState === 'open') ch.send(JSON.stringify(msg));
 }
 
-function broadcast(message) {
-  for (const id of peers.keys()) {
-    send(id, message);
-  }
+function broadcast(msg) {
+  for (const id of peers.keys()) send(id, msg);
 }
 
 function closePeer(id) {
-  const state = peers.get(id);
-  if (!state) return;
+  const s = peers.get(id);
+  if (!s) return;
 
-  state.channel?.close();
-  state.pc.close();
+  s.channel?.close();
+  s.pc.close();
   peers.delete(id);
 
   const layer = markerLayers.get(id);
-
   if (layer) {
     map.removeLayer(layer);
     markerLayers.delete(id);
@@ -762,17 +613,10 @@ function closePeer(id) {
 }
 
 window.addEventListener('pagehide', () => {
-  if (watchId != null) {
-    navigator.geolocation.clearWatch(watchId);
-  }
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
 
   clearInterval(timer);
 
-  for (const id of [...peers.keys()]) {
-    closePeer(id);
-  }
-
-  for (const unsubscribe of unsubscribers) {
-    unsubscribe();
-  }
+  for (const id of [...peers.keys()]) closePeer(id);
+  for (const unsub of unsubscribers) unsub();
 });

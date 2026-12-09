@@ -1,7 +1,7 @@
 export const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
+  apiKey: "AIzaSyB31AOPCkjaumSVbNE1DVHC3U-p4W6sTkU",
   authDomain: "srchprty.firebaseapp.com",
-  databaseURL: "https://srchprty-default-rtdb.firebaseio.com/",
+  databaseURL: "https://srchprty-default-rtdb.firebaseio.com",
   projectId: "srchprty",
   storageBucket: "srchprty.firebasestorage.app",
   messagingSenderId: "829638711553",

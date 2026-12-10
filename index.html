@@ -7,7 +7,7 @@
   <title>SrchPrty | P2P SAR</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <header>
@@ -17,26 +17,29 @@
     </div>
     <span id="status" class="status">Not connected</span>
   </header>
+
   <main>
     <section id="lobby" class="panel lobby">
       <h1>Coordinate a search.</h1>
-      <p>Private room link. Shared locations, trails, markers and alerts. No accounts to create.</p>
+      <p>Private room link. Shared locations, markers and alerts. No accounts to create.</p>
 
       <label>
         Your display name
         <input id="name" maxlength="30" placeholder="e.g. Searcher" autocomplete="nickname">
       </label>
+
       <div class="buttons">
         <button id="create">Create search</button>
         <span>or</span>
         <div class="join">
-          <input id="roomInput" maxlength="32" placeholder="6-character room code" autocomplete="off" spellcheck="false">
+          <input id="roomInput" placeholder="Paste room code">
           <button id="join">Join</button>
         </div>
       </div>
 
-      <p class="hint">New rooms use six-character, case-sensitive codes. Participants must have internet access. Browser background tracking and notifications are not guaranteed.</p>
+      <p class="hint">Participants must have internet access. Browser background tracking and notifications are not guaranteed.</p>
     </section>
+
     <section id="session" hidden>
       <div class="toolbar">
         <div><b>Room</b> <code id="roomCode"></code></div>
@@ -44,32 +47,33 @@
         <button id="copyLink" class="secondary">Copy invite link</button>
         <button id="leave" class="secondary">Leave</button>
       </div>
+
       <div class="workspace">
         <div class="mapwrap">
           <div id="map"></div>
           <div class="mapcontrols">
-            <button id="locate" class="secondary map-icon-button" type="button" title="My location" aria-label="My location">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="12" cy="12" r="6.5"></circle>
-                <circle cx="12" cy="12" r="2"></circle>
-                <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
-              </svg>
-            </button>
-            <button id="addMarker" class="secondary map-icon-button" type="button" title="Drop marker" aria-label="Drop marker">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"></path>
-                <circle cx="12" cy="10" r="2.5"></circle>
-              </svg>
-            </button>
-            <button id="coverageToggle" class="secondary coverage-button" type="button" aria-pressed="false">Show Area Coverage</button>
+            <button id="locate" class="secondary">◎ My location</button>
+            <button id="addMarker" class="secondary">＋ Drop marker</button>
+            <button id="coverageToggle" class="secondary" aria-pressed="false">Show Area Coverage</button>
           </div>
         </div>
+
         <aside>
           <div class="card">
-            <h2>Team (<span id="count">1</span>)</h2>
-            <div id="participants"></div>
-            <p class="hint">Select a participant to view their two-hour trail. Show Area Coverage displays everyone's trails. Location sharing runs while this page remains active; keep it open for best results.</p>
+            <h2>Participants</h2>
+            <div class="participant-tabs" role="tablist" aria-label="Participant lists">
+              <button id="teamTab" class="participant-tab" type="button" role="tab" aria-selected="true" aria-controls="teamPanel">Team (<span id="teamCount">1</span>)</button>
+              <button id="historyTab" class="participant-tab" type="button" role="tab" aria-selected="false" aria-controls="historyPanel" tabindex="-1">History (<span id="historyCount">0</span>)</button>
+            </div>
+            <div id="teamPanel" role="tabpanel" aria-labelledby="teamTab">
+              <div id="participants"></div>
+            </div>
+            <div id="historyPanel" role="tabpanel" aria-labelledby="historyTab" hidden>
+              <div id="historyParticipants"></div>
+            </div>
+            <p class="hint">Location sharing runs while this page remains active. Keep it open for best results.</p>
           </div>
+
           <div class="card">
             <h2>Alerts</h2>
             <textarea id="alertText" maxlength="400" rows="3" placeholder="Describe what you found or need..."></textarea>
@@ -85,6 +89,7 @@
       </div>
     </section>
   </main>
+
   <dialog id="settingsDialog" class="settings-dialog">
     <div class="dialog-header">
       <h2>Participant settings</h2>
@@ -95,6 +100,7 @@
       Display name
       <input id="settingsName" maxlength="30" autocomplete="nickname">
     </label>
+
     <label>
       Map dot color
       <div class="color-picker">
@@ -106,33 +112,35 @@
     <label>
       Location mode
       <select id="settingsMode">
-        <option value="live">Live updates</option>
-        <option value="battery">Battery saver</option>
+        <option value="live">Live (GPS updates when available)</option>
+        <option value="battery">Battery saver (scheduled updates)</option>
       </select>
     </label>
-    <label id="intervalSetting">
-      Battery saver GPS interval
-      <select id="settingsInterval">
-        <option value="10000">10 seconds</option>
-        <option value="30000">30 seconds</option>
-        <option value="60000">1 minute</option>
-        <option value="300000">5 minutes</option>
-      </select>
-    </label>
-    <p class="hint">Live updates use continuous GPS and broadcast no more often than once every 5 seconds. Battery saver requests one GPS fix at the selected interval and sends each successful fix. Your name and color are shared with everyone in this search.</p>
-    <p class="hint">New rooms without a deletion password expire after 48 hours without marker or alert activity. Password-protected rooms remain until manually deleted.</p>
 
-    <div class="dialog-actions dialog-actions-split">
-      <button id="deleteRoom" type="button" class="danger" hidden>Delete room</button>
-      <div>
-        <button id="cancelSettings" type="button" class="secondary">Cancel</button>
-        <button id="saveSettings" type="button">Save changes</button>
-      </div>
+    <div id="intervalSetting">
+      <label>
+        Location update interval
+        <select id="settingsInterval">
+          <option value="10000">10 seconds</option>
+          <option value="30000">30 seconds</option>
+          <option value="60000">1 minute</option>
+          <option value="300000">5 minutes</option>
+        </select>
+      </label>
+    </div>
+
+    <p class="hint">Your name and color are shared with everyone in this search. Location mode and update interval apply only to your device.</p>
+    <button id="deleteRoom" type="button" class="danger" hidden>Delete permanent room</button>
+
+    <div class="dialog-actions">
+      <button id="cancelSettings" type="button" class="secondary">Cancel</button>
+      <button id="saveSettings" type="button">Save changes</button>
     </div>
   </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
+
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script type="module" src="app.js?v=5"></script>
+  <script type="module" src="app.js?v=4"></script>
 </body>
 </html>

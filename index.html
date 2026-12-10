@@ -26,6 +26,14 @@
       <label>
         Your display name
         <input id="name" maxlength="30" placeholder="e.g. Searcher" autocomplete="nickname">
+        $('create').addEventListener('click', async () => {
+          const password = $('roomPassword').value.trim();
+          if (password && password.length < 8) {
+            toast('Use at least 8 characters for a deletion password, or leave it blank.');
+            return;
+          }
+        await start(newRoomCode(), { create: true, password });
+      });
       </label>
 
       <div class="buttons">

@@ -1,0 +1,40 @@
+name: SrchPrty maintenance
+
+on:
+  schedule:
+    # Room expiry and 30-day trash purge: once daily at 03:17 UTC.
+    - cron: '17 3 * * *'
+    # Password deletion requests and two-hour trail pruning.
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: srchprty-maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintenance:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install maintenance dependency
+        working-directory: maintenance
+        run: npm install --omit=dev
+
+      - name: Run maintenance
+        working-directory: maintenance
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_DATABASE_URL: https://srchprty-default-rtdb.firebaseio.com
+          JOB_MODE: ${{ github.event.schedule == '*/5 * * * *' && 'requests' || 'daily' }}
+        run: npm run run

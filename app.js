@@ -282,6 +282,7 @@ $('markers').addEventListener('click', async event => {
   }
 });
 
+
 async function start(code, options = {}) {
   if (!validRoom(code)) {
     toast('Enter a 6-character room code (or a legacy 32-character code)');
@@ -299,25 +300,71 @@ async function start(code, options = {}) {
   $('create').disabled = true;
   $('join').disabled = true;
 
+  let stage = 'initializing Firebase';
+  let participantWritten = false;
+  let sessionStarted = false;
+
+  const failAt = (operation, path, error) => {
+    console.error('[ROOM DEBUG]', {
+      operation,
+      path,
+      code: error?.code || 'unknown',
+      message: error?.message || String(error),
+      room,
+      uid
+    });
+
+    const detail = error?.code
+      ? `${error.code}: ${error.message}`
+      : error?.message || String(error);
+
+    throw new Error(`${operation} (${path}): ${detail}`);
+  };
+
+  const attempt = async (operation, path, callback) => {
+    stage = operation;
+    try {
+      return await callback();
+    } catch (error) {
+      failAt(operation, path, error);
+    }
+  };
+
   try {
     const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
     const auth = getAuth(app);
     db = getDatabase(app);
 
-    const credential = await signInAnonymously(auth);
+    const credential = await attempt(
+      'Anonymous Firebase sign-in',
+      'Firebase Authentication',
+      () => signInAnonymously(auth)
+    );
+
     uid = credential.user.uid;
     room = code;
     joinedAt = Date.now();
 
     if (options.create) {
-      await reserveRoomCode(room);
+      await attempt(
+        'Reserve room code',
+        `usedRoomCodes/${room}`,
+        () => reserveRoomCode(room)
+      );
     } else {
-      const [metaSnapshot, participantsSnapshot] = await Promise.all([
-        get(ref(db, `rooms/${room}/meta`)),
-        get(ref(db, `rooms/${room}/participants`))
-      ]);
+      const [metaSnapshot, participantsSnapshot] = await attempt(
+        'Check whether room exists',
+        `rooms/${room}/meta and rooms/${room}/participants`,
+        () => Promise.all([
+          get(ref(db, `rooms/${room}/meta`)),
+          get(ref(db, `rooms/${room}/participants`))
+        ])
+      );
+
       if (!metaSnapshot.exists() && !participantsSnapshot.exists()) {
-        throw new Error('Room not found. Check the code, including capitalization.');
+        throw new Error(
+          'Room not found. Check the code, including capitalization.'
+        );
       }
     }
 
@@ -327,44 +374,113 @@ async function start(code, options = {}) {
     $('session').hidden = false;
 
     setupMap();
+    sessionStarted = true;
 
     const savedColor = localStorage.getItem('sar-color') || DEFAULT_COLOR;
-    participantColors.set(uid, validColor(savedColor) ? savedColor : DEFAULT_COLOR);
+    participantColors.set(
+      uid,
+      validColor(savedColor) ? savedColor : DEFAULT_COLOR
+    );
     participantNames.set(uid, name);
 
     const mine = ref(db, `rooms/${room}/participants/${uid}`);
-    await onDisconnect(mine).remove();
-    await set(mine, {
-      name,
-      joined: joinedAt,
-      color: participantColors.get(uid)
-    });
 
-    if (options.create) await createRoomMetadata(options.password || '');
+    // Register the participant first. This ensures any rules requiring
+    // an existing participant can be satisfied before onDisconnect.
+    await attempt(
+      'Register participant',
+      `rooms/${room}/participants/${uid}`,
+      () => set(mine, {
+        name,
+        joined: joinedAt,
+        color: participantColors.get(uid)
+      })
+    );
+
+    participantWritten = true;
+
+    await attempt(
+      'Register participant disconnect cleanup',
+      `rooms/${room}/participants/${uid}`,
+      () => onDisconnect(mine).remove()
+    );
+
+    if (options.create) {
+      await createRoomMetadata(options.password || '', attempt);
+    }
 
     selectedTrailUid = uid;
+
+    stage = 'Subscribe to room metadata';
     subscribeToRoomMeta();
+
+    stage = 'Subscribe to deletion results';
     subscribeToDeleteResults();
+
+    stage = 'Subscribe to trails';
     subscribeToTrails();
+
+    stage = 'Subscribe to markers';
     subscribeToMarkers();
+
+    stage = 'Subscribe to marker deletions';
     subscribeToMarkerDeletions();
+
+    stage = 'Subscribe to alerts';
     subscribeToAlerts();
+
+    stage = 'Subscribe to participants';
     subscribeToParticipants();
+
+    stage = 'Subscribe to signals';
     subscribeToSignals();
 
     $('status').textContent = 'Room active';
     startGpsMode();
+
+    console.info('[ROOM DEBUG] Room successfully started', {
+      room,
+      uid,
+      created: !!options.create,
+      passwordProtected: !!options.password
+    });
+
   } catch (error) {
-    console.error(error);
-    toast('Connection failed: ' + error.message);
+    console.error('[ROOM DEBUG] Room startup failed', {
+      stage,
+      room,
+      uid,
+      error
+    });
+
+    toast(`Connection failed during ${stage}: ${error.message}`);
+
     $('create').disabled = false;
     $('join').disabled = false;
     $('lobby').hidden = false;
     $('session').hidden = true;
     location.hash = '';
-    if (db && room && uid) remove(ref(db, `rooms/${room}/participants/${uid}`)).catch(() => {});
+
+    // Only remove the participant if its write actually succeeded.
+    if (participantWritten && db && room && uid) {
+      try {
+        await remove(ref(db, `rooms/${room}/participants/${uid}`));
+      } catch (cleanupError) {
+        console.error('[ROOM DEBUG] Participant cleanup failed', cleanupError);
+      }
+    }
+
+    if (sessionStarted && map) {
+      try {
+        map.remove();
+      } catch (mapError) {
+        console.error('[ROOM DEBUG] Map cleanup failed', mapError);
+      }
+      map = null;
+    }
   }
 }
+
 
 async function reserveRoomCode(code) {
   const codeRef = ref(db, `usedRoomCodes/${code}`);
@@ -395,27 +511,65 @@ async function makePasswordProof(verifierBase64, nonce) {
   return bytesToBase64(new Uint8Array(signature));
 }
 
-async function createRoomMetadata(password) {
+
+async function createRoomMetadata(password, attempt) {
   const metaRef = ref(db, `rooms/${room}/meta`);
   const createdAt = Date.now();
-  const baseMeta = { createdAt, lastActivity: createdAt, type: 'temporary', ownerUid: uid };
-  await set(metaRef, baseMeta);
+
+  const baseMeta = {
+    createdAt,
+    lastActivity: createdAt,
+    type: 'temporary',
+    ownerUid: uid
+  };
+
+  await attempt(
+    'Create initial temporary room metadata',
+    `rooms/${room}/meta`,
+    () => set(metaRef, baseMeta)
+  );
+
   if (!password) return;
 
-  const salt = bytesToBase64(crypto.getRandomValues(new Uint8Array(16)));
-  const verifier = await derivePasswordVerifier(password, salt, PASSWORD_ITERATIONS);
-  await set(ref(db, `roomSecrets/${room}`), {
-    verifier,
-    algorithm: 'PBKDF2-SHA256 + HMAC-SHA256',
-    iterations: PASSWORD_ITERATIONS
-  });
-  await set(metaRef, {
-    ...baseMeta,
-    type: 'permanent',
-    salt,
-    iterations: PASSWORD_ITERATIONS
-  });
+  const salt = bytesToBase64(
+    crypto.getRandomValues(new Uint8Array(16))
+  );
+
+  let verifier;
+
+  try {
+    verifier = await derivePasswordVerifier(
+      password,
+      salt,
+      PASSWORD_ITERATIONS
+    );
+  } catch (error) {
+    console.error('[ROOM DEBUG] Password verifier generation failed', error);
+    throw new Error(`Generate password verifier: ${error.message}`);
+  }
+
+  await attempt(
+    'Save password verifier',
+    `roomSecrets/${room}`,
+    () => set(ref(db, `roomSecrets/${room}`), {
+      verifier,
+      algorithm: 'PBKDF2-SHA256 + HMAC-SHA256',
+      iterations: PASSWORD_ITERATIONS
+    })
+  );
+
+  await attempt(
+    'Upgrade room metadata to permanent',
+    `rooms/${room}/meta`,
+    () => set(metaRef, {
+      ...baseMeta,
+      type: 'permanent',
+      salt,
+      iterations: PASSWORD_ITERATIONS
+    })
+  );
 }
+
 
 function markRoomActivity() {
   if (!db || !room) return;

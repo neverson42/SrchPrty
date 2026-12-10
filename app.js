@@ -193,7 +193,8 @@ $('deleteRoom').addEventListener('click', async () => {
     toast('Temporary rooms expire automatically after 48 hours of inactivity.');
     return;
   }
-  const enteredPassword = prompt('Enter the room deletion password:');
+  const enteredPassword = prompt(
+  'Deletion is processed by the next scheduled maintenance run and may take up to 24 hours. The room remains accessible until then. Once processed, it stays in trash for 30 days before permanent deletion.\n\nEnter the room deletion password:');
   if (enteredPassword === null) return;
   const password = enteredPassword.trim();
   try {

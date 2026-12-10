@@ -364,3 +364,70 @@ button.participant-tab[aria-selected="true"] {
 .leaflet-control-layers-separator {
   border-top-color: #42606a !important;
 }
+
+
+/* Map controls */
+.mapcontrols {
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.mapcontrols button {
+  height: 44px;
+}
+
+.mapcontrols .map-icon-button {
+  width: 44px;
+  min-width: 44px;
+  padding: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-icon-button svg {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mapcontrols .coverage-button {
+  padding: 0 14px;
+  background: #2b4854;
+  color: #edf7f8;
+  border: 1px solid transparent;
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.mapcontrols .coverage-button[aria-pressed="true"] {
+  background: #214c5a;
+  color: #7fe5d0;
+  border-color: #24b89a;
+  box-shadow: 0 0 0 1px #24b89a;
+}
+
+@media(max-width: 480px) {
+  .mapcontrols {
+    left: 8px;
+    bottom: 12px;
+    gap: 6px;
+  }
+
+  .mapcontrols .map-icon-button {
+    width: 42px;
+    min-width: 42px;
+    height: 42px;
+  }
+
+  .mapcontrols .coverage-button {
+    height: 42px;
+    padding: 0 10px;
+    font-size: .78rem;
+  }
+}

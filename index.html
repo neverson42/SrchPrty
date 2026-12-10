@@ -23,18 +23,24 @@
       <h1>Coordinate a search.</h1>
       <p>Private room link. Shared locations, markers and alerts. No accounts to create.</p>
 
-      <label>
-        Your display name
-        <input id="name" maxlength="30" placeholder="e.g. Searcher" autocomplete="nickname">
-        $('create').addEventListener('click', async () => {
-          const password = $('roomPassword').value.trim();
-          if (password && password.length < 8) {
-            toast('Use at least 8 characters for a deletion password, or leave it blank.');
-            return;
-          }
-        await start(newRoomCode(), { create: true, password });
-      });
-      </label>
+     <label>
+  Your display name
+  <input id="name" maxlength="30" placeholder="e.g. Searcher" autocomplete="nickname">
+</label>
+
+<label>
+  Optional room deletion password
+  <input
+    id="roomPassword"
+    type="password"
+    placeholder="Leave blank for a temporary room"
+    minlength="8"
+    autocomplete="new-password"
+  >
+</label>
+<p class="hint">Set a password to make this a permanent room. Leave blank for a room that expires after 48 hours of inactivity.</p>
+
+<div class="buttons">
 
       <div class="buttons">
         <button id="create">Create search</button>

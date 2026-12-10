@@ -25,7 +25,6 @@ const TRAIL_RETENTION_MS = 2 * 60 * 60 * 1000;
 const MIN_TRAIL_DISTANCE_METERS = 5;
 const MAX_TRAIL_ACCURACY_METERS = 50;
 const LIVE_BROADCAST_MIN_MS = 5000;
-const TRAIL_REFRESH_INTERVAL_MS = 60 * 1000;
 const validColor = value => /^#[0-9a-f]{6}$/i.test(value || '');
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
@@ -56,7 +55,8 @@ let trailData = {};
 let trailLayers = [];
 let selectedTrailUid = null;
 let showAreaCoverage = false;
-let trailRefreshTimer = null;
+let participantTab = 'team';
+let participantRefreshTimer = null;
 let roomMeta = {};
 let pendingDeleteRequestAt = 0;
 let deleteResultUnsubscribe = null;
@@ -165,7 +165,6 @@ $('sendAlert').addEventListener('click', async () => {
   }
 });
 
-// Use the settings dialog already present in index.html.
 $('settings').addEventListener('click', () => {
   $('settingsName').value = name || $('name').value || 'Searcher';
   $('settingsColor').value = participantColors.get(uid) || DEFAULT_COLOR;
@@ -254,7 +253,6 @@ $('saveSettings').addEventListener('click', async () => {
   }
 });
 
-// Delete buttons are handled here, including buttons added later by rendering.
 $('markers').addEventListener('click', async event => {
   const button = event.target.closest('[data-delete-marker]');
   if (!button) return;
@@ -267,8 +265,6 @@ $('markers').addEventListener('click', async event => {
 
   button.disabled = true;
   try {
-    // Write the permanent deletion record first. New markers with this ID
-    // are rejected by the database rules after this record exists.
     await set(ref(db, `rooms/${room}/markerDeletions/${id}`), {
       by: name,
       ts: Date.now()
@@ -283,7 +279,6 @@ $('markers').addEventListener('click', async event => {
     toast('Could not delete marker: ' + error.message);
   }
 });
-
 
 async function start(code, options = {}) {
   if (!validRoom(code)) {
@@ -302,71 +297,30 @@ async function start(code, options = {}) {
   $('create').disabled = true;
   $('join').disabled = true;
 
-  let stage = 'initializing Firebase';
-  let participantWritten = false;
-  let sessionStarted = false;
-
-  const failAt = (operation, path, error) => {
-    console.error('[ROOM DEBUG]', {
-      operation,
-      path,
-      code: error?.code || 'unknown',
-      message: error?.message || String(error),
-      room,
-      uid
-    });
-
-    const detail = error?.code
-      ? `${error.code}: ${error.message}`
-      : error?.message || String(error);
-
-    throw new Error(`${operation} (${path}): ${detail}`);
-  };
-
-  const attempt = async (operation, path, callback) => {
-    stage = operation;
-    try {
-      return await callback();
-    } catch (error) {
-      failAt(operation, path, error);
-    }
-  };
+  let creationStage = 'initializing Firebase';
 
   try {
     const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
     const auth = getAuth(app);
     db = getDatabase(app);
 
-    const credential = await attempt(
-      'Anonymous Firebase sign-in',
-      'Firebase Authentication',
-      () => signInAnonymously(auth)
-    );
-
+    creationStage = 'signing in anonymously';
+    const credential = await signInAnonymously(auth);
     uid = credential.user.uid;
     room = code;
     joinedAt = Date.now();
 
     if (options.create) {
-      await attempt(
-        'Reserve room code',
-        `usedRoomCodes/${room}`,
-        () => reserveRoomCode(room)
-      );
+      creationStage = 'reserving the room code';
+      await reserveRoomCode(room);
     } else {
-      const [metaSnapshot, participantsSnapshot] = await attempt(
-        'Check whether room exists',
-        `rooms/${room}/meta and rooms/${room}/participants`,
-        () => Promise.all([
-          get(ref(db, `rooms/${room}/meta`)),
-          get(ref(db, `rooms/${room}/participants`))
-        ])
-      );
-
+      creationStage = 'checking whether the room exists';
+      const [metaSnapshot, participantsSnapshot] = await Promise.all([
+        get(ref(db, `rooms/${room}/meta`)),
+        get(ref(db, `rooms/${room}/participants`))
+      ]);
       if (!metaSnapshot.exists() && !participantsSnapshot.exists()) {
-        throw new Error(
-          'Room not found. Check the code, including capitalization.'
-        );
+        throw new Error('Room not found. Check the code, including capitalization.');
       }
     }
 
@@ -376,122 +330,55 @@ async function start(code, options = {}) {
     $('session').hidden = false;
 
     setupMap();
-    sessionStarted = true;
 
     const savedColor = localStorage.getItem('sar-color') || DEFAULT_COLOR;
-    participantColors.set(
-      uid,
-      validColor(savedColor) ? savedColor : DEFAULT_COLOR
-    );
+    participantColors.set(uid, validColor(savedColor) ? savedColor : DEFAULT_COLOR);
     participantNames.set(uid, name);
 
     const mine = ref(db, `rooms/${room}/participants/${uid}`);
-
-    // Register the participant first. This ensures any rules requiring
-    // an existing participant can be satisfied before onDisconnect.
-    await attempt(
-      'Register participant',
-      `rooms/${room}/participants/${uid}`,
-      () => set(mine, {
-        name,
-        joined: joinedAt,
-        color: participantColors.get(uid)
-      })
-    );
-
-    participantWritten = true;
-
-    await attempt(
-      'Register participant disconnect cleanup',
-      `rooms/${room}/participants/${uid}`,
-      () => onDisconnect(mine).remove()
-    );
+    creationStage = 'registering participant disconnect cleanup';
+    await onDisconnect(mine).remove();
+    creationStage = 'registering the participant';
+    await set(mine, {
+      name,
+      joined: joinedAt,
+      color: participantColors.get(uid)
+    });
 
     if (options.create) {
-      await createRoomMetadata(options.password || '', attempt);
+      creationStage = options.password
+        ? 'creating room metadata and password protection'
+        : 'creating room metadata';
+      await createRoomMetadata(options.password || '');
     }
 
-    // Do not automatically select the current user's trail.
-    // A trail is displayed only after a participant row is selected,
-    // or when area coverage is enabled.
-
-    stage = 'Subscribe to room metadata';
+    selectedTrailUid = null;
     subscribeToRoomMeta();
-
-    stage = 'Subscribe to deletion results';
     subscribeToDeleteResults();
-
-    stage = 'Subscribe to trails';
     subscribeToTrails();
-
-    stage = 'Subscribe to markers';
     subscribeToMarkers();
-
-    stage = 'Subscribe to marker deletions';
     subscribeToMarkerDeletions();
-
-    stage = 'Subscribe to alerts';
     subscribeToAlerts();
-
-    stage = 'Subscribe to participants';
     subscribeToParticipants();
-
-    stage = 'Subscribe to signals';
     subscribeToSignals();
+
+    if (participantRefreshTimer === null) {
+      participantRefreshTimer = setInterval(renderParticipants, 60000);
+    }
 
     $('status').textContent = 'Room active';
     startGpsMode();
-
-    // Historical time labels advance as the clock moves, even when
-    // no new GPS samples arrive. Redraw once per minute.
-    clearInterval(trailRefreshTimer);
-    trailRefreshTimer = setInterval(() => {
-      if (!leavingRoom && map) drawTrails();
-    }, TRAIL_REFRESH_INTERVAL_MS);
-
-    console.info('[ROOM DEBUG] Room successfully started', {
-      room,
-      uid,
-      created: !!options.create,
-      passwordProtected: !!options.password
-    });
-
   } catch (error) {
-    console.error('[ROOM DEBUG] Room startup failed', {
-      stage,
-      room,
-      uid,
-      error
-    });
-
-    toast(`Connection failed during ${stage}: ${error.message}`);
-
+    console.error(error);
+    toast(`Connection failed during ${creationStage}: ${error.message}`);
     $('create').disabled = false;
     $('join').disabled = false;
     $('lobby').hidden = false;
     $('session').hidden = true;
     location.hash = '';
-
-    // Only remove the participant if its write actually succeeded.
-    if (participantWritten && db && room && uid) {
-      try {
-        await remove(ref(db, `rooms/${room}/participants/${uid}`));
-      } catch (cleanupError) {
-        console.error('[ROOM DEBUG] Participant cleanup failed', cleanupError);
-      }
-    }
-
-    if (sessionStarted && map) {
-      try {
-        map.remove();
-      } catch (mapError) {
-        console.error('[ROOM DEBUG] Map cleanup failed', mapError);
-      }
-      map = null;
-    }
+    if (db && room && uid) remove(ref(db, `rooms/${room}/participants/${uid}`)).catch(() => {});
   }
 }
-
 
 async function reserveRoomCode(code) {
   const codeRef = ref(db, `usedRoomCodes/${code}`);
@@ -522,65 +409,27 @@ async function makePasswordProof(verifierBase64, nonce) {
   return bytesToBase64(new Uint8Array(signature));
 }
 
-
-async function createRoomMetadata(password, attempt) {
+async function createRoomMetadata(password) {
   const metaRef = ref(db, `rooms/${room}/meta`);
   const createdAt = Date.now();
-
-  const baseMeta = {
-    createdAt,
-    lastActivity: createdAt,
-    type: 'temporary',
-    ownerUid: uid
-  };
-
-  await attempt(
-    'Create initial temporary room metadata',
-    `rooms/${room}/meta`,
-    () => set(metaRef, baseMeta)
-  );
-
+  const baseMeta = { createdAt, lastActivity: createdAt, type: 'temporary', ownerUid: uid };
+  await set(metaRef, baseMeta);
   if (!password) return;
 
-  const salt = bytesToBase64(
-    crypto.getRandomValues(new Uint8Array(16))
-  );
-
-  let verifier;
-
-  try {
-    verifier = await derivePasswordVerifier(
-      password,
-      salt,
-      PASSWORD_ITERATIONS
-    );
-  } catch (error) {
-    console.error('[ROOM DEBUG] Password verifier generation failed', error);
-    throw new Error(`Generate password verifier: ${error.message}`);
-  }
-
-  await attempt(
-    'Save password verifier',
-    `roomSecrets/${room}`,
-    () => set(ref(db, `roomSecrets/${room}`), {
-      verifier,
-      algorithm: 'PBKDF2-SHA256 + HMAC-SHA256',
-      iterations: PASSWORD_ITERATIONS
-    })
-  );
-
-  await attempt(
-    'Upgrade room metadata to permanent',
-    `rooms/${room}/meta`,
-    () => set(metaRef, {
-      ...baseMeta,
-      type: 'permanent',
-      salt,
-      iterations: PASSWORD_ITERATIONS
-    })
-  );
+  const salt = bytesToBase64(crypto.getRandomValues(new Uint8Array(16)));
+  const verifier = await derivePasswordVerifier(password, salt, PASSWORD_ITERATIONS);
+  await set(ref(db, `roomSecrets/${room}`), {
+    verifier,
+    algorithm: 'PBKDF2-SHA256 + HMAC-SHA256',
+    iterations: PASSWORD_ITERATIONS
+  });
+  await set(metaRef, {
+    ...baseMeta,
+    type: 'permanent',
+    salt,
+    iterations: PASSWORD_ITERATIONS
+  });
 }
-
 
 function markRoomActivity() {
   if (!db || !room) return;
@@ -620,6 +469,7 @@ function subscribeToTrails() {
       .filter(point => point && Number.isFinite(point.lat) && Number.isFinite(point.lon) && Number.isFinite(point.ts))
       .sort((a, b) => a.ts - b.ts);
     lastRecordedTrailPosition = ownSamples[ownSamples.length - 1] || null;
+    renderParticipants();
     drawTrails();
   }, error => {
     console.error(error);
@@ -644,7 +494,9 @@ function recordTrailPoint(position) {
     lat: position.coords.latitude,
     lon: position.coords.longitude,
     ts: Date.now(),
-    accuracy: Number.isFinite(accuracy) ? accuracy : null
+    accuracy: Number.isFinite(accuracy) ? accuracy : null,
+    name: name || 'Searcher',
+    color: participantColors.get(uid) || DEFAULT_COLOR
   };
   if (lastRecordedTrailPosition && haversineMeters(lastRecordedTrailPosition, point) < MIN_TRAIL_DISTANCE_METERS) return;
   lastRecordedTrailPosition = point;
@@ -666,13 +518,9 @@ function interpolateTrailPoint(points, targetTs) {
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i];
     const b = points[i + 1];
-
     if (a.ts <= targetTs && b.ts >= targetTs) {
       const gap = b.ts - a.ts;
-
-      // Do not interpolate across long periods without a recorded fix.
       if (gap <= 0 || gap > 5 * 60 * 1000) return null;
-
       const ratio = (targetTs - a.ts) / gap;
       return {
         lat: a.lat + (b.lat - a.lat) * ratio,
@@ -686,42 +534,27 @@ function interpolateTrailPoint(points, targetTs) {
 function drawTrailLabels(points, intervalMinutes) {
   const now = Date.now();
   const interval = intervalMinutes * 60 * 1000;
-
   for (let offset = interval; offset <= TRAIL_RETENTION_MS; offset += interval) {
     const target = now - offset;
     const point = interpolateTrailPoint(points, target);
     if (!point) continue;
-
     const totalMinutes = Math.round(offset / 60000);
     const hours = Math.floor(totalMinutes / 60);
     const minutes = totalMinutes % 60;
     const label = `T-${String(hours).padStart(1, '0')}:${String(minutes).padStart(2, '0')}`;
-
     const marker = L.marker([point.lat, point.lon], {
-      pane: 'trailLabelPane',
       interactive: false,
       keyboard: false,
-      icon: L.divIcon({
-        className: 'trail-label-icon',
-        html: `<span class="trail-label">${label}</span>`,
-        iconSize: [54, 18],
-        iconAnchor: [27, 9]
-      })
+      icon: L.divIcon({ className: 'trail-label-icon', html: `<span class="trail-label">${label}</span>`, iconSize: [54, 18], iconAnchor: [27, 9] })
     }).addTo(map);
-
     trailLayers.push(marker);
   }
 }
 
 function drawTrails() {
   if (!map) return;
-
   clearTrailLayers();
-
   const cutoff = Date.now() - TRAIL_RETENTION_MS;
-
-  // Individual mode shows only a participant explicitly selected from
-  // the participant list. It does not automatically show the current user.
   const selected = showAreaCoverage
     ? Object.keys(trailData)
     : (selectedTrailUid ? [selectedTrailUid] : []);
@@ -729,46 +562,22 @@ function drawTrails() {
   for (const id of selected) {
     const raw = trailData[id] || {};
     const points = Object.values(raw)
-      .filter(point =>
-        point &&
-        Number.isFinite(point.lat) &&
-        Number.isFinite(point.lon) &&
-        Number.isFinite(point.ts) &&
-        point.ts >= cutoff
-      )
+      .filter(point => point && Number.isFinite(point.lat) && Number.isFinite(point.lon) && Number.isFinite(point.ts) && point.ts >= cutoff)
       .sort((a, b) => a.ts - b.ts);
-
     if (!points.length) continue;
 
-    const color = participantColors.get(id) || (id === uid ? DEFAULT_COLOR : '#f08730');
+    const latestPoint = points[points.length - 1];
+    const color = participantColors.get(id) ||
+      (validColor(latestPoint.color) ? latestPoint.color : (id === uid ? DEFAULT_COLOR : '#f08730'));
     let segment = [];
-
     const drawSegment = () => {
       if (segment.length > 1) {
         const coordinates = segment.map(point => [point.lat, point.lon]);
-
-        const outer = L.polyline(coordinates, {
-          pane: 'trailPane',
-          color,
-          weight: 8,
-          opacity: 0.9,
-          lineCap: 'round',
-          lineJoin: 'round'
-        }).addTo(map);
-
-        const inner = L.polyline(coordinates, {
-          pane: 'trailPane',
-          color: '#ffffff',
-          weight: 3,
-          opacity: 0.95,
-          lineCap: 'round',
-          lineJoin: 'round'
-        }).addTo(map);
-
+        const outer = L.polyline(coordinates, { color, weight: 8, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+        const inner = L.polyline(coordinates, { color: '#ffffff', weight: 3, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
         trailLayers.push(outer, inner);
       }
     };
-
     for (const point of points) {
       if (segment.length && point.ts - segment[segment.length - 1].ts > 5 * 60 * 1000) {
         drawSegment();
@@ -776,21 +585,14 @@ function drawTrails() {
       }
       segment.push(point);
     }
-
     drawSegment();
-
-    // Individual trails receive labels every 15 minutes.
-    // Area coverage receives labels every 30 minutes.
     drawTrailLabels(points, showAreaCoverage ? 30 : 15);
   }
 
   const button = $('coverageToggle');
   if (button) {
-    // The label remains constant. The active state communicates whether
-    // area coverage is currently enabled.
-    button.textContent = 'Show Area Coverage';
+    button.textContent = showAreaCoverage ? 'Show Individual Trail' : 'Show Area Coverage';
     button.setAttribute('aria-pressed', String(showAreaCoverage));
-    button.classList.toggle('is-active', showAreaCoverage);
   }
 }
 
@@ -872,21 +674,6 @@ function scheduleBatteryPoll(delay) {
 function setupMap() {
   map = L.map('map').setView([35.5, -97.5], 6);
 
-  // Dedicated panes keep trail graphics below all participant location dots.
-  // Leaflet's default vector overlay pane is z-index 400.
-  map.createPane('trailPane');
-  map.getPane('trailPane').style.zIndex = 350;
-
-  // Labels sit above the trail lines but remain below participant dots.
-  map.createPane('trailLabelPane');
-  map.getPane('trailLabelPane').style.zIndex = 375;
-  map.getPane('trailLabelPane').style.pointerEvents = 'none';
-
-  // Participant dots use a pane above the trail panes.
-  map.createPane('participantPane');
-  map.getPane('participantPane').style.zIndex = 450;
-
-  // Existing street map
   const streetLayer = L.tileLayer(
     'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     {
@@ -895,23 +682,19 @@ function setupMap() {
     }
   );
 
-  // Satellite imagery
   const satelliteLayer = L.tileLayer(
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     {
       maxZoom: 19,
-      attribution:
-        'Imagery &copy; Esri, Vantor, Earthstar Geographics, and the GIS User Community'
+      attribution: 'Imagery &copy; Esri, Vantor, Earthstar Geographics, and the GIS User Community'
     }
   );
 
-  // Satellite imagery with roads and place labels
   const hybridSatellite = L.tileLayer(
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     {
       maxZoom: 19,
-      attribution:
-        'Imagery &copy; Esri, Vantor, Earthstar Geographics, and the GIS User Community'
+      attribution: 'Imagery &copy; Esri, Vantor, Earthstar Geographics, and the GIS User Community'
     }
   );
 
@@ -923,15 +706,9 @@ function setupMap() {
     }
   );
 
-  const hybridLayer = L.layerGroup([
-    hybridSatellite,
-    hybridLabels
-  ]);
-
-  // Street remains the default.
+  const hybridLayer = L.layerGroup([hybridSatellite, hybridLabels]);
   streetLayer.addTo(map);
 
-  // Leaflet's native collapsible layers button.
   L.control.layers(
     {
       'Street': streetLayer,
@@ -947,43 +724,15 @@ function setupMap() {
 
   $('coverageToggle').addEventListener('click', () => {
     showAreaCoverage = !showAreaCoverage;
+    if (!showAreaCoverage) selectedTrailUid = null;
+    renderParticipants();
     drawTrails();
   });
 
-  // Participant selection works through event delegation, so it continues
-  // working when renderParticipants replaces the list contents.
- $('participants').addEventListener('click', event => {
-  const row = event.target.closest('[data-trail-user]');
-  if (!row) return;
-
-  const id = row.dataset.trailUser;
-  const position = lastPositions.get(id);
-
-  // Center on the participant's latest reported location
-  // without changing the current zoom level.
-  if (position) {
-    map.panTo([position.lat, position.lon]);
-  }
-
-  // Tapping the selected participant again hides their trail.
-  selectedTrailUid = selectedTrailUid === id ? null : id;
-  showAreaCoverage = false;
-
-  drawTrails();
-});
-  // Give the participant list equivalent keyboard support.
-  $('participants').addEventListener('keydown', event => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-
-    const row = event.target.closest('[data-trail-user]');
-    if (!row) return;
-
-    event.preventDefault();
-    selectedTrailUid = row.dataset.trailUser;
-    showAreaCoverage = false;
-    drawTrails();
-  });
-
+  $('teamTab').addEventListener('click', () => setParticipantTab('team'));
+  $('historyTab').addEventListener('click', () => setParticipantTab('history'));
+  $('participants').addEventListener('click', handleParticipantSelection);
+  $('historyParticipants').addEventListener('click', handleParticipantSelection);
   setTimeout(() => map.invalidateSize(), 150);
 }
 
@@ -1046,8 +795,6 @@ function subscribeToParticipants() {
       ])
     );
 
-    // A signaling message can arrive before the participant list has loaded.
-    // Process any messages that were held until now.
     processPendingSignals();
 
     for (const [id, position] of lastPositions) {
@@ -1086,8 +833,6 @@ function subscribeToSignals() {
     }
 
     if (!participantNames.has(signal.from)) {
-      // Don't discard an offer/ICE candidate just because the participant
-      // subscription hasn't delivered that person's name yet.
       pendingSignals.push({ signal, signalRef: snapshot.ref });
       return;
     }
@@ -1130,7 +875,6 @@ function updateLocation(id, label, position) {
 
   if (!layer) {
     layer = L.circleMarker([position.lat, position.lon], {
-      pane: 'participantPane',
       radius: 9,
       color: '#ffffff',
       weight: 3,
@@ -1149,25 +893,133 @@ function updateLocation(id, label, position) {
   renderParticipants();
 }
 
-function renderParticipants() {
-  const rows = [...participantNames.entries()].map(([id, participantName]) => {
-    const position = lastPositions.get(id);
-    const stale = !position || Date.now() - position.ts > 120000;
-    const color = stale
-      ? '#e6a65b'
-      : (participantColors.get(id) || DEFAULT_COLOR);
+function getRecentTrailPoints(id) {
+  const cutoff = Date.now() - TRAIL_RETENTION_MS;
+  return Object.values(trailData[id] || {})
+    .filter(point => point &&
+      Number.isFinite(point.lat) &&
+      Number.isFinite(point.lon) &&
+      Number.isFinite(point.ts) &&
+      point.ts >= cutoff)
+    .sort((a, b) => a.ts - b.ts);
+}
 
-    return `<div class="person" data-trail-user="${escapeHTML(id)}" role="button" tabindex="0" title="Show this participant's trail">
-      <span class="dot" style="background:${color}"></span>
-      ${escapeHTML(participantName)}${id === uid ? ' (you)' : ''}
-      <small>${position
-        ? 'Location ' + Math.round((Date.now() - position.ts) / 1000) + 's ago'
-        : 'Location pending'}</small>
-    </div>`;
+function getHistoricalParticipants() {
+  const historical = [];
+
+  for (const id of Object.keys(trailData)) {
+    if (participantNames.has(id)) continue;
+
+    const points = getRecentTrailPoints(id);
+    if (!points.length) continue;
+
+    const latest = points[points.length - 1];
+    historical.push({
+      id,
+      name: latest.name || 'Former participant',
+      color: validColor(latest.color) ? latest.color : '#f08730',
+      latest,
+      pointCount: points.length
+    });
+  }
+
+  return historical.sort((a, b) => b.latest.ts - a.latest.ts);
+}
+
+function setParticipantTab(tab) {
+  participantTab = tab === 'history' ? 'history' : 'team';
+  $('teamPanel').hidden = participantTab !== 'team';
+  $('historyPanel').hidden = participantTab !== 'history';
+  $('teamTab').setAttribute('aria-selected', String(participantTab === 'team'));
+  $('historyTab').setAttribute('aria-selected', String(participantTab === 'history'));
+  $('teamTab').tabIndex = participantTab === 'team' ? 0 : -1;
+  $('historyTab').tabIndex = participantTab === 'history' ? 0 : -1;
+}
+
+function renderParticipantRow(id, participantName, position, options = {}) {
+  const isHistory = options.history === true;
+  const displayName = options.showUidSuffix
+    ? `${participantName} · ${id.slice(0, 4).toUpperCase()}`
+    : participantName;
+  const stale = !position || Date.now() - position.ts > 120000;
+  const color = isHistory
+    ? (options.color || '#f08730')
+    : (stale ? '#e6a65b' : (participantColors.get(id) || DEFAULT_COLOR));
+  const selected = selectedTrailUid === id && !showAreaCoverage;
+  const detail = isHistory
+    ? `Last track ${Math.max(0, Math.round((Date.now() - position.ts) / 1000))}s ago`
+    : (position
+      ? 'Location ' + Math.max(0, Math.round((Date.now() - position.ts) / 1000)) + 's ago'
+      : 'Location pending');
+
+  return `<div class="person${selected ? ' selected' : ''}" data-trail-user="${escapeHTML(id)}" role="button" tabindex="0" aria-pressed="${selected}" title="Show this participant's trail">
+    <span class="dot" style="background:${color}"></span>
+    ${escapeHTML(displayName)}${id === uid ? ' (you)' : ''}
+    <small>${detail}</small>
+  </div>`;
+}
+
+function renderParticipants() {
+  const historical = getHistoricalParticipants();
+  const allNames = [
+    ...[...participantNames.entries()].map(([id, participantName]) => ({ id, name: participantName })),
+    ...historical.map(person => ({ id: person.id, name: person.name }))
+  ];
+
+  const nameCounts = new Map();
+  for (const person of allNames) {
+    const key = person.name.trim().toLocaleLowerCase();
+    nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
+  }
+
+  const needsUidSuffix = id => {
+    const person = allNames.find(item => item.id === id);
+    return person && nameCounts.get(person.name.trim().toLocaleLowerCase()) > 1;
+  };
+
+  const activeRows = [...participantNames.entries()].map(([id, participantName]) => {
+    const position = lastPositions.get(id);
+    return renderParticipantRow(id, participantName, position, {
+      showUidSuffix: needsUidSuffix(id)
+    });
   });
 
-  $('count').textContent = participantNames.size;
-  $('participants').innerHTML = rows.join('') || 'Waiting for participants';
+  const historyRows = historical.map(person =>
+    renderParticipantRow(person.id, person.name, person.latest, {
+      history: true,
+      color: person.color,
+      showUidSuffix: needsUidSuffix(person.id)
+    })
+  );
+
+  $('teamCount').textContent = participantNames.size;
+  $('historyCount').textContent = historical.length;
+  $('participants').innerHTML = activeRows.join('') || '<p class="hint">Waiting for participants</p>';
+  $('historyParticipants').innerHTML = historyRows.join('') || '<p class="hint">No recent history</p>';
+  setParticipantTab(participantTab);
+}
+
+function handleParticipantSelection(event) {
+  const row = event.target.closest('[data-trail-user]');
+  if (!row) return;
+
+  const id = row.dataset.trailUser;
+  const wasSelected = selectedTrailUid === id && !showAreaCoverage;
+
+  if (wasSelected) {
+    selectedTrailUid = null;
+  } else {
+    selectedTrailUid = id;
+    showAreaCoverage = false;
+
+    const points = getRecentTrailPoints(id);
+    const latestTrailPoint = points[points.length - 1];
+    const position = lastPositions.get(id) || latestTrailPoint;
+    if (position) map.panTo([position.lat, position.lon]);
+  }
+
+  renderParticipants();
+  drawTrails();
 }
 
 function renderRecords() {
@@ -1248,7 +1100,6 @@ function renderRecords() {
   }
 }
 
-// WebRTC is used for live participant locations, not marker persistence.
 function makePeer(id) {
   if (!id || id === uid || peers.has(id) || leavingRoom) return;
 
@@ -1285,7 +1136,6 @@ function makePeer(id) {
   };
 
   pc.onconnectionstatechange = () => {
-    // Ignore events from a peer that has already been replaced.
     if (peers.get(id) !== state) return;
 
     const connectionState = pc.connectionState;
@@ -1299,7 +1149,6 @@ function makePeer(id) {
     }
 
     if (connectionState === 'disconnected') {
-      // "disconnected" is often temporary. Give ICE time to recover.
       if (!state.disconnectTimer) {
         state.disconnectTimer = setTimeout(() => {
           state.disconnectTimer = null;
@@ -1433,7 +1282,6 @@ function attachChannel(id, channel) {
 }
 
 function schedulePeerReconnectAfterChannelClose(id, state) {
-  // Allow the peer connection's own ICE state handler to recover first.
   if (state.disconnectTimer) return;
   state.disconnectTimer = setTimeout(() => {
     state.disconnectTimer = null;
@@ -1510,8 +1358,6 @@ function closePeer(id, removeLocation = false) {
     state.disconnectTimer = null;
     peers.delete(id);
 
-    // Remove handlers before closing so intentional cleanup cannot trigger
-    // another reconnect cycle.
     if (state.channel) {
       state.channel.onclose = null;
       state.channel.onerror = null;
@@ -1537,9 +1383,8 @@ window.addEventListener('pagehide', () => {
   leavingRoom = true;
 
   stopGpsMode();
-
-  clearInterval(trailRefreshTimer);
-  trailRefreshTimer = null;
+  if (participantRefreshTimer !== null) clearInterval(participantRefreshTimer);
+  participantRefreshTimer = null;
 
   for (const timerId of peerRetryTimers.values()) clearTimeout(timerId);
   peerRetryTimers.clear();

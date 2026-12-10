@@ -7,7 +7,7 @@
   <title>SrchPrty | P2P SAR</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <header>
@@ -17,29 +17,26 @@
     </div>
     <span id="status" class="status">Not connected</span>
   </header>
-
   <main>
     <section id="lobby" class="panel lobby">
       <h1>Coordinate a search.</h1>
-      <p>Private room link. Shared locations, markers and alerts. No accounts to create.</p>
+      <p>Private room link. Shared locations, trails, markers and alerts. No accounts to create.</p>
 
       <label>
         Your display name
         <input id="name" maxlength="30" placeholder="e.g. Searcher" autocomplete="nickname">
       </label>
-
       <div class="buttons">
         <button id="create">Create search</button>
         <span>or</span>
         <div class="join">
-          <input id="roomInput" placeholder="Paste room code">
+          <input id="roomInput" maxlength="32" placeholder="6-character room code" autocomplete="off" spellcheck="false">
           <button id="join">Join</button>
         </div>
       </div>
 
-      <p class="hint">Participants must have internet access. Browser background tracking and notifications are not guaranteed.</p>
+      <p class="hint">New rooms use six-character, case-sensitive codes. Participants must have internet access. Browser background tracking and notifications are not guaranteed.</p>
     </section>
-
     <section id="session" hidden>
       <div class="toolbar">
         <div><b>Room</b> <code id="roomCode"></code></div>
@@ -47,23 +44,21 @@
         <button id="copyLink" class="secondary">Copy invite link</button>
         <button id="leave" class="secondary">Leave</button>
       </div>
-
       <div class="workspace">
         <div class="mapwrap">
           <div id="map"></div>
           <div class="mapcontrols">
             <button id="locate" class="secondary">◎ My location</button>
             <button id="addMarker" class="secondary">＋ Drop marker</button>
+            <button id="coverageToggle" class="secondary" aria-pressed="false">Show Area Coverage</button>
           </div>
         </div>
-
         <aside>
           <div class="card">
             <h2>Team (<span id="count">1</span>)</h2>
             <div id="participants"></div>
-            <p class="hint">Location sharing runs while this page remains active. Keep it open for best results.</p>
+            <p class="hint">Select a participant to view their two-hour trail. Show Area Coverage displays everyone's trails. Location sharing runs while this page remains active; keep it open for best results.</p>
           </div>
-
           <div class="card">
             <h2>Alerts</h2>
             <textarea id="alertText" maxlength="400" rows="3" placeholder="Describe what you found or need..."></textarea>
@@ -79,7 +74,6 @@
       </div>
     </section>
   </main>
-
   <dialog id="settingsDialog" class="settings-dialog">
     <div class="dialog-header">
       <h2>Participant settings</h2>
@@ -90,7 +84,6 @@
       Display name
       <input id="settingsName" maxlength="30" autocomplete="nickname">
     </label>
-
     <label>
       Map dot color
       <div class="color-picker">
@@ -100,7 +93,14 @@
     </label>
 
     <label>
-      Location update interval
+      Location mode
+      <select id="settingsMode">
+        <option value="live">Live updates</option>
+        <option value="battery">Battery saver</option>
+      </select>
+    </label>
+    <label id="intervalSetting">
+      Battery saver GPS interval
       <select id="settingsInterval">
         <option value="10000">10 seconds</option>
         <option value="30000">30 seconds</option>
@@ -108,18 +108,20 @@
         <option value="300000">5 minutes</option>
       </select>
     </label>
+    <p class="hint">Live updates use continuous GPS and broadcast no more often than once every 5 seconds. Battery saver requests one GPS fix at the selected interval and sends each successful fix. Your name and color are shared with everyone in this search.</p>
+    <p class="hint">New rooms without a deletion password expire after 48 hours without marker or alert activity. Password-protected rooms remain until manually deleted.</p>
 
-    <p class="hint">Your name and color are shared with everyone in this search. The location update interval applies only to your device.</p>
-
-    <div class="dialog-actions">
-      <button id="cancelSettings" type="button" class="secondary">Cancel</button>
-      <button id="saveSettings" type="button">Save changes</button>
+    <div class="dialog-actions dialog-actions-split">
+      <button id="deleteRoom" type="button" class="danger" hidden>Delete room</button>
+      <div>
+        <button id="cancelSettings" type="button" class="secondary">Cancel</button>
+        <button id="saveSettings" type="button">Save changes</button>
+      </div>
     </div>
   </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
-
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script type="module" src="app.js?v=3"></script>
+  <script type="module" src="app.js?v=4"></script>
 </body>
 </html>

@@ -93,7 +93,22 @@ button.secondary { background: #2b4854; color: #edf7f8; }
   color: #a7bec6;
   line-height: 1.5;
 }
+.password-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
 
+.password-fields label {
+  min-width: 0;
+}
+
+@media(max-width: 480px) {
+  .password-fields {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
 .toolbar {
   display: flex;
   align-items: center;

@@ -51,11 +51,26 @@
       <div class="workspace">
         <div class="mapwrap">
           <div id="map"></div>
-          <div class="mapcontrols">
-            <button id="locate" class="secondary">◎ My location</button>
-            <button id="addMarker" class="secondary">＋ Drop marker</button>
-            <button id="coverageToggle" class="secondary" aria-pressed="false">Show Area Coverage</button>
-          </div>
+         <div class="mapcontrols">
+  <button id="locate" class="map-icon-button secondary" type="button" aria-label="My location" title="My location">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="7"></circle>
+      <circle cx="12" cy="12" r="2"></circle>
+      <path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3"></path>
+    </svg>
+  </button>
+
+  <button id="addMarker" class="map-icon-button secondary" type="button" aria-label="Drop marker" title="Drop marker">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"></path>
+      <circle cx="12" cy="10" r="2.5"></circle>
+    </svg>
+  </button>
+
+  <button id="coverageToggle" class="coverage-button secondary" type="button" aria-pressed="false">
+    Show Area Coverage
+  </button>
+</div>
         </div>
 
         <aside>

@@ -448,3 +448,26 @@ button.participant-tab[aria-selected="true"] {
   opacity: 1 !important;
   visibility: visible !important;
 }
+
+.site-footer {
+  padding: 18px 12px;
+  text-align: center;
+  color: #9aadb4;
+  font-size: 0.8rem;
+}
+
+.site-footer a {
+  color: #7fdcff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.site-footer a:hover {
+  color: #ffffff;
+}
+
+.site-footer span {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.75rem;
+}

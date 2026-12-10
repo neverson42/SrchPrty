@@ -952,15 +952,25 @@ function setupMap() {
 
   // Participant selection works through event delegation, so it continues
   // working when renderParticipants replaces the list contents.
-  $('participants').addEventListener('click', event => {
-    const row = event.target.closest('[data-trail-user]');
-    if (!row) return;
+ $('participants').addEventListener('click', event => {
+  const row = event.target.closest('[data-trail-user]');
+  if (!row) return;
 
-    selectedTrailUid = row.dataset.trailUser;
-    showAreaCoverage = false;
-    drawTrails();
-  });
+  const id = row.dataset.trailUser;
+  const position = lastPositions.get(id);
 
+  // Center on the participant's latest reported location
+  // without changing the current zoom level.
+  if (position) {
+    map.panTo([position.lat, position.lon]);
+  }
+
+  // Tapping the selected participant again hides their trail.
+  selectedTrailUid = selectedTrailUid === id ? null : id;
+  showAreaCoverage = false;
+
+  drawTrails();
+});
   // Give the participant list equivalent keyboard support.
   $('participants').addEventListener('keydown', event => {
     if (event.key !== 'Enter' && event.key !== ' ') return;

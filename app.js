@@ -25,6 +25,7 @@ const TRAIL_RETENTION_MS = 2 * 60 * 60 * 1000;
 const MIN_TRAIL_DISTANCE_METERS = 5;
 const MAX_TRAIL_ACCURACY_METERS = 50;
 const LIVE_BROADCAST_MIN_MS = 5000;
+const TRAIL_REFRESH_INTERVAL_MS = 60 * 1000;
 const validColor = value => /^#[0-9a-f]{6}$/i.test(value || '');
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
@@ -55,6 +56,7 @@ let trailData = {};
 let trailLayers = [];
 let selectedTrailUid = null;
 let showAreaCoverage = false;
+let trailRefreshTimer = null;
 let roomMeta = {};
 let pendingDeleteRequestAt = 0;
 let deleteResultUnsubscribe = null;
@@ -409,7 +411,9 @@ async function start(code, options = {}) {
       await createRoomMetadata(options.password || '', attempt);
     }
 
-    selectedTrailUid = uid;
+    // Do not automatically select the current user's trail.
+    // A trail is displayed only after a participant row is selected,
+    // or when area coverage is enabled.
 
     stage = 'Subscribe to room metadata';
     subscribeToRoomMeta();
@@ -437,6 +441,13 @@ async function start(code, options = {}) {
 
     $('status').textContent = 'Room active';
     startGpsMode();
+
+    // Historical time labels advance as the clock moves, even when
+    // no new GPS samples arrive. Redraw once per minute.
+    clearInterval(trailRefreshTimer);
+    trailRefreshTimer = setInterval(() => {
+      if (!leavingRoom && map) drawTrails();
+    }, TRAIL_REFRESH_INTERVAL_MS);
 
     console.info('[ROOM DEBUG] Room successfully started', {
       room,
@@ -655,9 +666,13 @@ function interpolateTrailPoint(points, targetTs) {
   for (let i = 0; i < points.length - 1; i++) {
     const a = points[i];
     const b = points[i + 1];
+
     if (a.ts <= targetTs && b.ts >= targetTs) {
       const gap = b.ts - a.ts;
+
+      // Do not interpolate across long periods without a recorded fix.
       if (gap <= 0 || gap > 5 * 60 * 1000) return null;
+
       const ratio = (targetTs - a.ts) / gap;
       return {
         lat: a.lat + (b.lat - a.lat) * ratio,
@@ -671,48 +686,89 @@ function interpolateTrailPoint(points, targetTs) {
 function drawTrailLabels(points, intervalMinutes) {
   const now = Date.now();
   const interval = intervalMinutes * 60 * 1000;
+
   for (let offset = interval; offset <= TRAIL_RETENTION_MS; offset += interval) {
     const target = now - offset;
     const point = interpolateTrailPoint(points, target);
     if (!point) continue;
+
     const totalMinutes = Math.round(offset / 60000);
     const hours = Math.floor(totalMinutes / 60);
     const minutes = totalMinutes % 60;
     const label = `T-${String(hours).padStart(1, '0')}:${String(minutes).padStart(2, '0')}`;
+
     const marker = L.marker([point.lat, point.lon], {
+      pane: 'trailLabelPane',
       interactive: false,
       keyboard: false,
-      icon: L.divIcon({ className: 'trail-label-icon', html: `<span class="trail-label">${label}</span>`, iconSize: [54, 18], iconAnchor: [27, 9] })
+      icon: L.divIcon({
+        className: 'trail-label-icon',
+        html: `<span class="trail-label">${label}</span>`,
+        iconSize: [54, 18],
+        iconAnchor: [27, 9]
+      })
     }).addTo(map);
+
     trailLayers.push(marker);
   }
 }
 
 function drawTrails() {
   if (!map) return;
+
   clearTrailLayers();
+
   const cutoff = Date.now() - TRAIL_RETENTION_MS;
+
+  // Individual mode shows only a participant explicitly selected from
+  // the participant list. It does not automatically show the current user.
   const selected = showAreaCoverage
     ? Object.keys(trailData)
-    : (selectedTrailUid ? [selectedTrailUid] : (uid ? [uid] : []));
+    : (selectedTrailUid ? [selectedTrailUid] : []);
 
   for (const id of selected) {
     const raw = trailData[id] || {};
     const points = Object.values(raw)
-      .filter(point => point && Number.isFinite(point.lat) && Number.isFinite(point.lon) && Number.isFinite(point.ts) && point.ts >= cutoff)
+      .filter(point =>
+        point &&
+        Number.isFinite(point.lat) &&
+        Number.isFinite(point.lon) &&
+        Number.isFinite(point.ts) &&
+        point.ts >= cutoff
+      )
       .sort((a, b) => a.ts - b.ts);
+
     if (!points.length) continue;
 
     const color = participantColors.get(id) || (id === uid ? DEFAULT_COLOR : '#f08730');
     let segment = [];
+
     const drawSegment = () => {
       if (segment.length > 1) {
         const coordinates = segment.map(point => [point.lat, point.lon]);
-        const outer = L.polyline(coordinates, { color, weight: 8, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(map);
-        const inner = L.polyline(coordinates, { color: '#ffffff', weight: 3, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+
+        const outer = L.polyline(coordinates, {
+          pane: 'trailPane',
+          color,
+          weight: 8,
+          opacity: 0.9,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }).addTo(map);
+
+        const inner = L.polyline(coordinates, {
+          pane: 'trailPane',
+          color: '#ffffff',
+          weight: 3,
+          opacity: 0.95,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }).addTo(map);
+
         trailLayers.push(outer, inner);
       }
     };
+
     for (const point of points) {
       if (segment.length && point.ts - segment[segment.length - 1].ts > 5 * 60 * 1000) {
         drawSegment();
@@ -720,14 +776,21 @@ function drawTrails() {
       }
       segment.push(point);
     }
+
     drawSegment();
+
+    // Individual trails receive labels every 15 minutes.
+    // Area coverage receives labels every 30 minutes.
     drawTrailLabels(points, showAreaCoverage ? 30 : 15);
   }
 
   const button = $('coverageToggle');
   if (button) {
-    button.textContent = showAreaCoverage ? 'Show Individual Trail' : 'Show Area Coverage';
+    // The label remains constant. The active state communicates whether
+    // area coverage is currently enabled.
+    button.textContent = 'Show Area Coverage';
     button.setAttribute('aria-pressed', String(showAreaCoverage));
+    button.classList.toggle('is-active', showAreaCoverage);
   }
 }
 
@@ -809,6 +872,20 @@ function scheduleBatteryPoll(delay) {
 function setupMap() {
   map = L.map('map').setView([35.5, -97.5], 6);
 
+  // Dedicated panes keep trail graphics below all participant location dots.
+  // Leaflet's default vector overlay pane is z-index 400.
+  map.createPane('trailPane');
+  map.getPane('trailPane').style.zIndex = 350;
+
+  // Labels sit above the trail lines but remain below participant dots.
+  map.createPane('trailLabelPane');
+  map.getPane('trailLabelPane').style.zIndex = 375;
+  map.getPane('trailLabelPane').style.pointerEvents = 'none';
+
+  // Participant dots use a pane above the trail panes.
+  map.createPane('participantPane');
+  map.getPane('participantPane').style.zIndex = 450;
+
   // Existing street map
   const streetLayer = L.tileLayer(
     'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -872,13 +949,31 @@ function setupMap() {
     showAreaCoverage = !showAreaCoverage;
     drawTrails();
   });
+
+  // Participant selection works through event delegation, so it continues
+  // working when renderParticipants replaces the list contents.
   $('participants').addEventListener('click', event => {
     const row = event.target.closest('[data-trail-user]');
     if (!row) return;
+
     selectedTrailUid = row.dataset.trailUser;
     showAreaCoverage = false;
     drawTrails();
   });
+
+  // Give the participant list equivalent keyboard support.
+  $('participants').addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+
+    const row = event.target.closest('[data-trail-user]');
+    if (!row) return;
+
+    event.preventDefault();
+    selectedTrailUid = row.dataset.trailUser;
+    showAreaCoverage = false;
+    drawTrails();
+  });
+
   setTimeout(() => map.invalidateSize(), 150);
 }
 
@@ -1025,6 +1120,7 @@ function updateLocation(id, label, position) {
 
   if (!layer) {
     layer = L.circleMarker([position.lat, position.lon], {
+      pane: 'participantPane',
       radius: 9,
       color: '#ffffff',
       weight: 3,
@@ -1431,6 +1527,9 @@ window.addEventListener('pagehide', () => {
   leavingRoom = true;
 
   stopGpsMode();
+
+  clearInterval(trailRefreshTimer);
+  trailRefreshTimer = null;
 
   for (const timerId of peerRetryTimers.values()) clearTimeout(timerId);
   peerRetryTimers.clear();

@@ -7,7 +7,7 @@
   <title>SrchPrty | P2P SAR</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <header>
@@ -48,9 +48,20 @@
         <div class="mapwrap">
           <div id="map"></div>
           <div class="mapcontrols">
-            <button id="locate" class="secondary">◎ My location</button>
-            <button id="addMarker" class="secondary">＋ Drop marker</button>
-            <button id="coverageToggle" class="secondary" aria-pressed="false">Show Area Coverage</button>
+            <button id="locate" class="secondary map-icon-button" type="button" title="My location" aria-label="My location">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="6.5"></circle>
+                <circle cx="12" cy="12" r="2"></circle>
+                <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
+              </svg>
+            </button>
+            <button id="addMarker" class="secondary map-icon-button" type="button" title="Drop marker" aria-label="Drop marker">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"></path>
+                <circle cx="12" cy="10" r="2.5"></circle>
+              </svg>
+            </button>
+            <button id="coverageToggle" class="secondary coverage-button" type="button" aria-pressed="false">Show Area Coverage</button>
           </div>
         </div>
         <aside>
@@ -122,6 +133,6 @@
 
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script type="module" src="app.js?v=4"></script>
+  <script type="module" src="app.js?v=5"></script>
 </body>
 </html>

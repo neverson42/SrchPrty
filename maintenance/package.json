@@ -1,0 +1,11 @@
+{
+  "name": "srchprty-maintenance",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "run": "node cleanup.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}

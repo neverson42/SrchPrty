@@ -28,16 +28,31 @@
   <input id="name" maxlength="30" placeholder="e.g. Searcher" autocomplete="nickname">
 </label>
 
-<label>
-  Optional room deletion password
-  <input
-    id="roomPassword"
-    type="password"
-    placeholder="Leave blank for a temporary room"
-    minlength="8"
-    autocomplete="new-password"
-  >
-</label>
+
+<div class="password-fields">
+  <label>
+    Optional room deletion password
+    <input
+      id="roomPassword"
+      type="password"
+      placeholder="Password (optional)"
+      autocomplete="new-password"
+    >
+  </label>
+
+  <label>
+    Confirm password
+    <input
+      id="roomPasswordConfirm"
+      type="password"
+      placeholder="Confirm password"
+      autocomplete="new-password"
+    >
+  </label>
+</div>
+
+<p class="hint">Set a password to make this a permanent room. Leave both blank for a room that expires after 48 hours of inactivity.</p>
+
 <p class="hint">Set a password to make this a permanent room. Leave blank for a room that expires after 48 hours of inactivity.</p>
 
 <div class="buttons">

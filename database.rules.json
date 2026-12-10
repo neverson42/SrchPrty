@@ -1,17 +1,28 @@
-
 {
   "rules": {
     ".read": false,
     ".write": false,
+
     "rooms": {
       "$room": {
-        ".read": "auth != null && $room.matches(/^[A-F0-9]{32}$/)",
+        ".read": "auth != null && ($room.matches(/^[A-Za-z0-9]{6}$/) || $room.matches(/^[A-F0-9]{32}$/))",
+
+        "meta": {
+          ".write": "auth != null && root.child('rooms').child($room).child('participants').child(auth.uid).exists() && ((!data.exists() && newData.child('ownerUid').val() === auth.uid && newData.child('type').val() === 'temporary') || (data.child('ownerUid').val() === auth.uid && data.child('type').val() === 'temporary' && newData.child('ownerUid').val() === auth.uid && newData.child('type').val() === 'permanent' && root.child('roomSecrets').child($room).exists()))",
+          ".validate": "newData.hasChildren(['createdAt', 'lastActivity', 'type', 'ownerUid']) && newData.child('createdAt').isNumber() && newData.child('lastActivity').isNumber() && (newData.child('type').val() === 'temporary' || newData.child('type').val() === 'permanent') && newData.child('ownerUid').isString() && newData.child('ownerUid').val().length > 0 && (!newData.child('salt').exists() || newData.child('salt').isString()) && (!newData.child('iterations').exists() || newData.child('iterations').isNumber())",
+          "lastActivity": {
+            ".write": "auth != null && root.child('rooms').child($room).child('participants').child(auth.uid).exists()",
+            ".validate": "newData.isNumber() && newData.val() >= data.val()"
+          }
+        },
+
         "participants": {
           "$uid": {
             ".write": "auth != null && auth.uid === $uid",
-            ".validate": "newData.hasChildren(['name', 'joined']) && newData.child('name').isString() && newData.child('name').val().length <= 30 && newData.child('joined').isNumber()"
+            ".validate": "newData.hasChildren(['name', 'joined']) && newData.child('name').isString() && newData.child('name').val().length <= 30 && newData.child('joined').isNumber() && (!newData.child('color').exists() || newData.child('color').isString())"
           }
         },
+
         "signals": {
           "$recipient": {
             "$message": {
@@ -20,25 +31,77 @@
             }
           }
         },
+
+        "trails": {
+          "$uid": {
+            "$sample": {
+              ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($room).child('participants').child(auth.uid).exists()",
+              ".validate": "newData.hasChildren(['lat', 'lon', 'ts']) && newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lon').isNumber() && newData.child('lon').val() >= -180 && newData.child('lon').val() <= 180 && newData.child('ts').isNumber() && (!newData.child('accuracy').exists() || newData.child('accuracy').isNumber())"
+            }
+          }
+        },
+
         "markers": {
           "$markerId": {
             ".write": "auth != null && root.child('rooms').child($room).child('participants').child(auth.uid).exists() && (!newData.exists() || !root.child('rooms').child($room).child('markerDeletions').child($markerId).exists())",
             ".validate": "newData.hasChildren(['id', 'by', 'lat', 'lon', 'text', 'ts']) && newData.child('id').val() === $markerId && newData.child('by').isString() && newData.child('by').val().length <= 30 && newData.child('lat').isNumber() && newData.child('lon').isNumber() && newData.child('text').isString() && newData.child('text').val().length <= 200 && newData.child('ts').isNumber()"
           }
         },
+
         "markerDeletions": {
           "$markerId": {
             ".write": "auth != null && root.child('rooms').child($room).child('participants').child(auth.uid).exists() && newData.exists()",
             ".validate": "newData.hasChildren(['by', 'ts']) && newData.child('by').isString() && newData.child('by').val().length <= 30 && newData.child('ts').isNumber()"
           }
         },
+
         "alerts": {
           "$alertId": {
             ".write": "auth != null && root.child('rooms').child($room).child('participants').child(auth.uid).exists()",
-            ".validate": "newData.hasChildren(['id', 'by', 'text', 'ts']) && newData.child('id').val() === $alertId && newData.child('by').isString() && newData.child('by').val().length <= 30 && newData.child('text').isString() && newData.child('text').val().length <= 400 && newData.child('ts').isNumber() && (!newData.child('lat').exists() || newData.child('lat').isNumber()) && (!newData.child('lon').exists() || newData.child('lon').isNumber())"
+            ".validate": "newData.hasChildren(['id', 'by', 'text', 'ts']) && newData.child('id').val() === $alertId && newData.child('by').isString() && newData.child('text').isString() && newData.child('text').val().length <= 400 && newData.child('ts').isNumber() && (!newData.child('lat').exists() || newData.child('lat').isNumber()) && (!newData.child('lon').exists() || newData.child('lon').isNumber())"
           }
         }
       }
+    },
+
+    "usedRoomCodes": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && !data.exists() && newData.child('uid').val() === auth.uid",
+        ".validate": "newData.hasChildren(['uid', 'createdAt']) && newData.child('uid').isString() && newData.child('createdAt').isNumber() && ($code.matches(/^[A-Za-z0-9]{6}$/) || $code.matches(/^[A-F0-9]{32}$/))"
+      }
+    },
+
+    "roomSecrets": {
+      ".read": false,
+      "$room": {
+        ".write": "auth != null && !data.exists() && auth.uid === root.child('rooms').child($room).child('meta').child('ownerUid').val() && root.child('rooms').child($room).child('participants').child(auth.uid).exists()",
+        ".validate": "newData.hasChildren(['verifier', 'algorithm', 'iterations']) && newData.child('verifier').isString() && newData.child('algorithm').val() === 'PBKDF2-SHA256 + HMAC-SHA256' && newData.child('iterations').isNumber()"
+      }
+    },
+
+    "deleteRequests": {
+      ".read": false,
+      "$room": {
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($room).child('participants').child(auth.uid).exists() && root.child('rooms').child($room).child('meta').child('type').val() === 'permanent'",
+          ".validate": "newData.hasChildren(['nonce', 'proof', 'requestedAt']) && newData.child('nonce').isString() && newData.child('nonce').val().length <= 128 && newData.child('proof').isString() && newData.child('proof').val().length <= 256 && newData.child('requestedAt').isNumber()"
+        }
+      }
+    },
+
+    "deleteRequestResults": {
+      ".read": false,
+      "$room": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid"
+        }
+      }
+    },
+
+    "trash": {
+      ".read": false,
+      ".write": false
     }
   }
 }

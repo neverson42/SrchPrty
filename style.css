@@ -5,7 +5,6 @@
 }
 
 * { box-sizing: border-box; }
-[hidden] { display: none !important; }
 body { margin: 0; }
 
 header {
@@ -24,6 +23,7 @@ header small {
   color: #9eb4bd;
   margin-top: 3px;
 }
+
 .status { color: #b9d0d6; font-size: .85rem; }
 main { max-width: 1500px; margin: auto; }
 
@@ -49,6 +49,7 @@ label {
   font-size: .88rem;
   color: #b4c8ce;
 }
+
 input, textarea, select {
   background: #0b2029;
   border: 1px solid #42606a;
@@ -70,6 +71,7 @@ button {
   cursor: pointer;
   white-space: nowrap;
 }
+
 button:hover { filter: brightness(1.12); }
 button:disabled { opacity: .55; cursor: wait; }
 button.secondary { background: #2b4854; color: #edf7f8; }
@@ -91,6 +93,7 @@ button.secondary { background: #2b4854; color: #edf7f8; }
   color: #a7bec6;
   line-height: 1.5;
 }
+
 .toolbar {
   display: flex;
   align-items: center;
@@ -116,6 +119,7 @@ button.secondary { background: #2b4854; color: #edf7f8; }
   border-radius: 12px;
   overflow: hidden;
 }
+
 #map { height: 100%; width: 100%; background: #d5e3e4; }
 
 .mapcontrols {
@@ -124,51 +128,8 @@ button.secondary { background: #2b4854; color: #edf7f8; }
   left: 12px;
   z-index: 500;
   display: flex;
-  align-items: center;
   gap: 7px;
-  flex-wrap: nowrap;
-  max-width: calc(100% - 24px);
-}
-
-.mapcontrols button {
-  flex: 0 0 auto;
-}
-
-.mapcontrols .map-icon-button {
-  width: 42px;
-  height: 42px;
-  padding: 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.map-icon-button svg {
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.mapcontrols .coverage-button {
-  min-height: 42px;
-  padding: 10px 13px;
-  font-size: .85rem;
-}
-
-.mapcontrols .coverage-button.is-active {
-  background: #24b89a;
-  color: #05221d;
-  box-shadow: 0 0 0 2px #b5f5e7, 0 0 12px #24b89a99;
-}
-
-.mapcontrols .coverage-button:focus-visible,
-.mapcontrols .map-icon-button:focus-visible {
-  outline: 2px solid #b5f5e7;
-  outline-offset: 2px;
+  flex-wrap: wrap;
 }
 
 aside {
@@ -182,6 +143,54 @@ aside {
 .card { padding: 16px; }
 .card h2 { font-size: 1.1rem; margin: 0 0 12px; }
 .feed { max-height: 220px; overflow: auto; }
+
+.participant-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 4px;
+  background: #0d222b;
+  border: 1px solid #33505b;
+  border-radius: 9px;
+}
+
+button.participant-tab {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 8px;
+  background: transparent;
+  color: #b9cdd3;
+  font-size: .84rem;
+  border-radius: 6px;
+}
+
+button.participant-tab[aria-selected="true"] {
+  background: #2b4854;
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px #52717c;
+}
+
+.person {
+  display: block;
+  width: 100%;
+  padding: 9px 8px;
+  border: 0;
+  border-top: 1px solid #33505b;
+  border-radius: 0;
+  background: transparent;
+  color: #e9f2f3;
+  text-align: left;
+  font: inherit;
+  font-size: .87rem;
+  cursor: pointer;
+}
+
+.person:hover { background: #203d48; }
+.person.selected {
+  background: #214c5a;
+  box-shadow: inset 3px 0 #24b89a;
+}
+
 .entry {
   border-top: 1px solid #33505b;
   padding: 9px 0;
@@ -209,19 +218,8 @@ aside {
   font-weight: 700;
   cursor: pointer;
 }
-.entry .delete-marker:hover { background: #994c45; }
 
-.person {
-  padding: 7px 0;
-  border-top: 1px solid #33505b;
-  font-size: .87rem;
-  cursor: pointer;
-  border-radius: 4px;
-}
-.person:hover, .person:focus-visible {
-  background: #203d48;
-  outline: 1px solid #5a7e8a;
-}
+.entry .delete-marker:hover { background: #994c45; }
 
 .dot {
   display: inline-block;
@@ -237,6 +235,7 @@ aside {
   color: #a5c0c8;
   margin: 3px 0 0 17px;
 }
+
 #toast {
   position: fixed;
   z-index: 10000;
@@ -253,7 +252,7 @@ aside {
 }
 
 .settings-dialog {
-  width: min(460px, calc(100vw - 30px));
+  width: min(420px, calc(100vw - 30px));
   padding: 22px;
   border: 1px solid #42606a;
   border-radius: 14px;
@@ -261,6 +260,7 @@ aside {
   color: #e9f2f3;
   box-shadow: 0 18px 70px #000a;
 }
+
 .settings-dialog::backdrop {
   background: #000a;
   backdrop-filter: blur(3px);
@@ -292,6 +292,7 @@ aside {
   margin: 0;
   cursor: pointer;
 }
+
 .color-picker span {
   font-family: monospace;
   font-size: .95rem;
@@ -303,19 +304,17 @@ aside {
   gap: 9px;
   margin-top: 22px;
 }
-.dialog-actions-split {
-  justify-content: space-between;
-  align-items: center;
-}
-.dialog-actions-split > div {
-  display: flex;
-  gap: 9px;
-}
-.dialog-actions-split .danger {
-  width: auto;
-}
 
 .leaflet-popup-content { color: #1a2930; }
+
+@media(max-width: 800px) {
+  .workspace { grid-template-columns: 1fr; }
+  .mapwrap { height: 55vh; min-height: 320px; }
+  aside { max-height: none; }
+  .lobby { margin: 25px 12px; padding: 22px; }
+  header { padding: 0 12px; }
+  .toolbar { font-size: .85rem; }
+}
 
 #map::after {
   content: "";
@@ -327,29 +326,13 @@ aside {
   height: 28px;
   transform: translate(-50%, -50%);
   pointer-events: none;
+
   background:
     linear-gradient(#e53935, #e53935) center / 2px 100% no-repeat,
     linear-gradient(#e53935, #e53935) center / 100% 2px no-repeat;
+
   border-radius: 50%;
   filter: drop-shadow(0 0 2px white);
-}
-
-.trail-label-icon {
-  background: transparent;
-  border: 0;
-}
-.trail-label {
-  display: inline-block;
-  min-width: 48px;
-  padding: 2px 4px;
-  border: 1px solid #425761;
-  border-radius: 4px;
-  background: #ffffffed;
-  color: #14252d;
-  font: 700 10px/1.2 system-ui, sans-serif;
-  text-align: center;
-  white-space: nowrap;
-  box-shadow: 0 1px 3px #0006;
 }
 
 /* Map layer selector */
@@ -370,6 +353,7 @@ aside {
   color: #e9f2f3 !important;
   border-color: #42606a !important;
 }
+
 .leaflet-control-layers label {
   margin: 7px 0 !important;
   color: #e9f2f3 !important;
@@ -379,29 +363,4 @@ aside {
 
 .leaflet-control-layers-separator {
   border-top-color: #42606a !important;
-}
-
-@media(max-width: 800px) {
-  .workspace { grid-template-columns: 1fr; }
-  .mapwrap { height: 55vh; min-height: 320px; }
-  aside { max-height: none; }
-  .lobby { margin: 25px 12px; padding: 22px; }
-  header { padding: 0 12px; }
-  .toolbar { font-size: .85rem; }
-  .mapcontrols {
-    left: 8px;
-    bottom: 12px;
-    gap: 6px;
-    max-width: calc(100% - 16px);
-  }
-  .mapcontrols .map-icon-button {
-    width: 40px;
-    height: 40px;
-    padding: 8px;
-  }
-  .mapcontrols .coverage-button {
-    min-height: 40px;
-    padding: 9px 10px;
-    font-size: .78rem;
-  }
 }

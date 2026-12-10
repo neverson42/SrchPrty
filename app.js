@@ -85,16 +85,20 @@ $('intervalSetting').hidden = locationMode !== 'battery';
 const pendingRoom = roomFromHash();
 if (pendingRoom && validRoom(pendingRoom)) $('roomInput').value = pendingRoom;
 
-$('create').addEventListener('click', async () => {
-  const password = $('roomPassword').value.trim();
 
-  if (password && password.length < 8) {
-    toast('Use at least 8 characters for a deletion password, or leave it blank.');
+$('create').addEventListener('click', async () => {
+  const password = $('roomPassword').value;
+  const confirmation = $('roomPasswordConfirm').value;
+
+  if (password !== confirmation) {
+    toast('Passwords do not match.');
+    $('roomPasswordConfirm').focus();
     return;
   }
 
   await start(newRoomCode(), { create: true, password });
 });
+
 $('join').addEventListener('click', () => start($('roomInput').value.trim()));
 
 $('copyLink').addEventListener('click', async () => {
@@ -196,7 +200,7 @@ $('deleteRoom').addEventListener('click', async () => {
   const enteredPassword = prompt(
   'Deletion is processed by the next scheduled maintenance run and may take up to 24 hours. The room remains accessible until then. Once processed, it stays in trash for 30 days before permanent deletion.\n\nEnter the room deletion password:');
   if (enteredPassword === null) return;
-  const password = enteredPassword.trim();
+  const password = enteredPassword;
   try {
     const nonce = bytesToBase64(crypto.getRandomValues(new Uint8Array(24)));
     const verifier = await derivePasswordVerifier(password, roomMeta.salt, roomMeta.iterations || PASSWORD_ITERATIONS);

@@ -465,7 +465,9 @@ button.participant-tab[aria-selected="true"] {
 }
 
 .site-footer {
-  padding: 25px 12px 40px;
+  position: relative;
+  z-index: 1;
+  padding: 20px 12px 25px;
   text-align: center;
   color: #9aadb4;
   font-size: 0.8rem;
@@ -489,6 +491,6 @@ button.participant-tab[aria-selected="true"] {
 
 .site-footer .kofi {
   display: inline-block;
-  margin-top: 18px;
-  margin-bottom: 10px;
+  margin-top: 12px;
+  margin-bottom: 0;
 }

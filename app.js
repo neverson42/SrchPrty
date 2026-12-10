@@ -86,13 +86,13 @@ const pendingRoom = roomFromHash();
 if (pendingRoom && validRoom(pendingRoom)) $('roomInput').value = pendingRoom;
 
 $('create').addEventListener('click', async () => {
-  const entered = prompt('Optional room deletion password. Leave blank for a temporary room that expires after 48 hours of inactivity.');
-  if (entered === null) return;
-  const password = entered.trim();
+  const password = $('roomPassword').value.trim();
+
   if (password && password.length < 8) {
     toast('Use at least 8 characters for a deletion password, or leave it blank.');
     return;
   }
+
   await start(newRoomCode(), { create: true, password });
 });
 $('join').addEventListener('click', () => start($('roomInput').value.trim()));

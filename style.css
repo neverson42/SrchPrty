@@ -129,7 +129,7 @@ button.secondary { background: #2b4854; color: #edf7f8; }
 
 .mapwrap {
   height: calc(100vh - 220px);
-  min-height: 480px;
+  min-height: 400px;
   position: relative;
   border-radius: 12px;
   overflow: hidden;

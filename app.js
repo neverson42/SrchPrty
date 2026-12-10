@@ -589,9 +589,9 @@ function drawTrails() {
     drawTrailLabels(points, showAreaCoverage ? 30 : 15);
   }
 
-  const button = $('coverageToggle');
+ const button = $('coverageToggle');
   if (button) {
-    button.textContent = showAreaCoverage ? 'Show Individual Trail' : 'Show Area Coverage';
+    button.textContent = 'Show Area Coverage';
     button.setAttribute('aria-pressed', String(showAreaCoverage));
   }
 }

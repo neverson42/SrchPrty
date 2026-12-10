@@ -1,3 +1,4 @@
+
 {
   "rules": {
     ".read": false,
@@ -12,7 +13,7 @@
           ".validate": "newData.hasChildren(['createdAt', 'lastActivity', 'type', 'ownerUid']) && newData.child('createdAt').isNumber() && newData.child('lastActivity').isNumber() && (newData.child('type').val() === 'temporary' || newData.child('type').val() === 'permanent') && newData.child('ownerUid').isString() && newData.child('ownerUid').val().length > 0 && (!newData.child('salt').exists() || newData.child('salt').isString()) && (!newData.child('iterations').exists() || newData.child('iterations').isNumber())",
           "lastActivity": {
             ".write": "auth != null && root.child('rooms').child($room).child('participants').child(auth.uid).exists()",
-            ".validate": "newData.isNumber() && newData.val() >= data.val()"
+            ".validate": "newData.isNumber() && (!data.exists() || newData.val() >= data.val())"
           }
         },
 

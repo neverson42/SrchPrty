@@ -550,7 +550,7 @@ function drawTrailLabels(points, intervalMinutes) {
     const marker = L.marker([point.lat, point.lon], {
       interactive: false,
       keyboard: false,
-      icon: L.divIcon({ className: 'trail-label-icon', html: `<span class="trail-label">${label}</span>`, iconSize: [54, 18], iconAnchor: [27, 9] })
+      icon: L.divIcon({ className: 'trail-label-icon', html: `<span class="trail-label">${label}</span>`, iconSize: [64, 26], iconAnchor: [32, 13] })
     }).addTo(map);
     trailLayers.push(marker);
   }

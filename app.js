@@ -62,6 +62,7 @@ let participantRefreshTimer = null;
 let roomMeta = {};
 let pendingDeleteRequestAt = 0;
 let deleteResultUnsubscribe = null;
+let participantConnected = new Map();
 
 function toast(message) {
   $('toast').textContent = message;
@@ -111,7 +112,7 @@ $('copyLink').addEventListener('click', async () => {
   }
 });
 
-$('leave').addEventListener('click', () => {
+$('leave').addEventListener('click', async () => {
   leavingRoom = true;
 
   stopGpsMode();
@@ -134,6 +135,14 @@ $('leave').addEventListener('click', () => {
     unsubscribe();
   }
   unsubscribers = [];
+
+  try {
+    const mine = ref(db, `rooms/${room}/participants/${uid}`);
+    await onDisconnect(mine).cancel();
+    await remove(mine);
+  } catch (error) {
+    console.error('Could not cleanly leave room:', error);
+  }
 
   location.hash = '';
   location.reload();
@@ -285,7 +294,8 @@ $('saveSettings').addEventListener('click', async () => {
     await set(ref(db, `rooms/${room}/participants/${uid}`), {
       name,
       joined: joinedAt,
-      color: nextColor
+      color: nextColor,
+      connected: true
     });
 
     broadcast({ type: 'profile', name, color: nextColor });
@@ -400,13 +410,16 @@ async function start(code, options = {}) {
     participantNames.set(uid, name);
 
     const mine = ref(db, `rooms/${room}/participants/${uid}`);
-    creationStage = 'registering participant disconnect cleanup';
-    await onDisconnect(mine).remove();
+
+    creationStage = 'registering participant disconnect status';
+    await onDisconnect(mine).update({ connected: false });
+
     creationStage = 'registering the participant';
     await set(mine, {
       name,
       joined: joinedAt,
-      color: participantColors.get(uid)
+      color: participantColors.get(uid),
+      connected: true
     });
 
     if (options.create) {
@@ -531,6 +544,7 @@ function subscribeToConnectionState() {
   const mine = ref(db, `rooms/${room}/participants/${uid}`);
 
   let wasDisconnected = false;
+  let restoringPresence = false;
 
   const unsubscribe = onValue(connectionRef, async snapshot => {
     const connected = snapshot.val() === true;
@@ -540,23 +554,27 @@ function subscribeToConnectionState() {
       return;
     }
 
-    if (!wasDisconnected || leavingRoom) return;
+    if (!wasDisconnected || leavingRoom || restoringPresence) return;
 
     wasDisconnected = false;
+    restoringPresence = true;
 
     try {
-      await onDisconnect(mine).remove();
+      await onDisconnect(mine).update({ connected: false });
 
       await set(mine, {
         name,
         joined: joinedAt,
-        color: participantColors.get(uid) || DEFAULT_COLOR
+        color: participantColors.get(uid) || DEFAULT_COLOR,
+        connected: true
       });
 
       console.info('Participant presence restored after reconnection');
     } catch (error) {
       console.error('Could not restore participant presence:', error);
       toast('Reconnected, but could not restore your Team status');
+    } finally {
+      restoringPresence = false;
     }
   }, error => {
     console.error('Connection state listener error:', error);
@@ -989,17 +1007,30 @@ function subscribeToAlerts() {
 
 function subscribeToParticipants() {
   const participantsRef = ref(db, `rooms/${room}/participants`);
+
   unsubscribers.push(onValue(participantsRef, snapshot => {
     const users = snapshot.val() || {};
 
     participantNames = new Map(
-      Object.entries(users).map(([id, person]) => [id, person.name || 'Searcher'])
+      Object.entries(users).map(([id, person]) => [
+        id,
+        person.name || 'Searcher'
+      ])
     );
 
     participantColors = new Map(
       Object.entries(users).map(([id, person]) => [
         id,
-        validColor(person.color) ? person.color : (id === uid ? DEFAULT_COLOR : '#f08730')
+        validColor(person.color)
+          ? person.color
+          : (id === uid ? DEFAULT_COLOR : '#f08730')
+      ])
+    );
+
+    participantConnected = new Map(
+      Object.entries(users).map(([id, person]) => [
+        id,
+        person.connected !== false
       ])
     );
 
@@ -1007,9 +1038,14 @@ function subscribeToParticipants() {
 
     for (const [id, position] of lastPositions) {
       const layer = locationLayers.get(id);
+
       if (layer) {
         const color = participantColors.get(id) || DEFAULT_COLOR;
-        layer.setStyle({ color: '#ffffff', weight: 3, fillColor: color });
+        layer.setStyle({
+          color: '#ffffff',
+          weight: 3,
+          fillColor: color
+        });
       }
     }
 
@@ -1156,23 +1192,29 @@ function setParticipantTab(tab) {
 
 function renderParticipantRow(id, participantName, position, options = {}) {
   const isHistory = options.history === true;
+  const inactive = !isHistory && participantConnected.get(id) === false;
+
   const displayName = options.showUidSuffix
     ? `${participantName} · ${id.slice(0, 4).toUpperCase()}`
     : participantName;
+
   const stale = !position || Date.now() - position.ts > 120000;
+
   const color = isHistory
     ? (options.color || '#f08730')
-    : (stale ? '#e6a65b' : (participantColors.get(id) || DEFAULT_COLOR));
+    : (participantColors.get(id) || DEFAULT_COLOR);
+
   const selected = selectedTrailUid === id && !showAreaCoverage;
+
   const detail = isHistory
     ? `Last track ${Math.max(0, Math.round((Date.now() - position.ts) / 1000))}s ago`
     : (position
       ? 'Location ' + Math.max(0, Math.round((Date.now() - position.ts) / 1000)) + 's ago'
       : 'Location pending');
 
-  return `<div class="person${selected ? ' selected' : ''}" data-trail-user="${escapeHTML(id)}" role="button" tabindex="0" aria-pressed="${selected}" title="Show this participant's trail and follow their location">
+  return `<div class="person${selected ? ' selected' : ''}${inactive ? ' inactive' : ''}" data-trail-user="${escapeHTML(id)}" role="button" tabindex="0" aria-pressed="${selected}" title="Show this participant's trail and follow their location">
     <span class="dot" style="background:${color}"></span>
-    ${escapeHTML(displayName)}${id === uid ? ' (you)' : ''}
+    <span class="person-name">${escapeHTML(displayName)}${id === uid ? ' (you)' : ''}</span>
     <small>${detail}</small>
   </div>`;
 }

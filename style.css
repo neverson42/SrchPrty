@@ -501,3 +501,23 @@ button.participant-tab[aria-selected="true"] {
   height: 36px;
   width: auto;
 }
+
+.trail-label-icon {
+  background: transparent;
+  border: none;
+}
+
+.trail-label {
+  display: inline-block;
+  padding: 4px 9px;
+  background: #132b35;
+  color: #7fdcff;
+  border: 1px solid #42606a;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+  text-align: center;
+  box-shadow: 0 2px 6px #0008;
+}

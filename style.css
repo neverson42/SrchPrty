@@ -463,6 +463,20 @@ button.participant-tab[aria-selected="true"] {
 
   .toolbar {
     font-size: .85rem;
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 10px 8px;
+    white-space: nowrap;
+  }
+
+  .toolbar > div {
+    margin-right: auto;
+    flex-shrink: 0;
+  }
+
+  .toolbar button {
+    flex-shrink: 0;
+    padding: 9px 10px;
   }
 }
 

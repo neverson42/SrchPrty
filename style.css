@@ -1,3 +1,4 @@
+
 :root {
   font-family: system-ui, -apple-system, Segoe UI, sans-serif;
   color: #e9f2f3;
@@ -93,6 +94,7 @@ button.secondary { background: #2b4854; color: #edf7f8; }
   color: #a7bec6;
   line-height: 1.5;
 }
+
 .password-fields {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -109,6 +111,7 @@ button.secondary { background: #2b4854; color: #edf7f8; }
     gap: 0;
   }
 }
+
 .toolbar {
   display: flex;
   align-items: center;
@@ -211,6 +214,7 @@ button.participant-tab[aria-selected="true"] {
   padding: 9px 0;
   font-size: .85rem;
   overflow-wrap: anywhere;
+  cursor: pointer;
 }
 
 .entry small {
@@ -380,7 +384,6 @@ button.participant-tab[aria-selected="true"] {
   border-top-color: #42606a !important;
 }
 
-
 /* Map controls */
 .mapcontrols {
   align-items: center;
@@ -427,6 +430,14 @@ button.participant-tab[aria-selected="true"] {
   box-shadow: 0 0 0 1px #24b89a;
 }
 
+/* Active My Location follow mode */
+.mapcontrols .map-icon-button[aria-pressed="true"] {
+  background: #214c5a;
+  color: #7fe5d0 !important;
+  border: 1px solid #24b89a;
+  box-shadow: 0 0 0 1px #24b89a;
+}
+
 @media(max-width: 480px) {
   .mapcontrols {
     left: 8px;
@@ -462,6 +473,11 @@ button.participant-tab[aria-selected="true"] {
   fill: none !important;
   opacity: 1 !important;
   visibility: visible !important;
+}
+
+/* Keep the active follow icon visibly highlighted */
+.mapcontrols .map-icon-button[aria-pressed="true"] svg {
+  stroke: #7fe5d0 !important;
 }
 
 .site-footer {
@@ -520,4 +536,36 @@ button.participant-tab[aria-selected="true"] {
   white-space: nowrap;
   text-align: center;
   box-shadow: 0 2px 6px #0008;
+}
+
+/* Mobile landscape: map and activity panel side by side */
+@media (max-width: 900px) and (orientation: landscape) {
+  .workspace {
+    grid-template-columns: minmax(0, 1.5fr) minmax(220px, 1fr);
+    height: calc(100dvh - 145px);
+    min-height: 0;
+    align-items: stretch;
+  }
+
+  .mapwrap {
+    height: 100%;
+    min-height: 0;
+  }
+
+  aside {
+    height: 100%;
+    max-height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .card {
+    padding: 12px;
+  }
+
+  .mapcontrols {
+    bottom: 10px;
+    left: 8px;
+  }
 }

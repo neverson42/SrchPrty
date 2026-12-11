@@ -1,4 +1,3 @@
-
 import { initializeApp, getApp, getApps } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js';
 import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
 import {
@@ -113,6 +112,29 @@ $('copyLink').addEventListener('click', async () => {
 });
 
 $('leave').addEventListener('click', () => {
+  leavingRoom = true;
+
+  stopGpsMode();
+
+  if (participantRefreshTimer !== null) {
+    clearInterval(participantRefreshTimer);
+    participantRefreshTimer = null;
+  }
+
+  for (const timerId of peerRetryTimers.values()) {
+    clearTimeout(timerId);
+  }
+  peerRetryTimers.clear();
+
+  for (const id of [...peers.keys()]) {
+    closePeer(id);
+  }
+
+  for (const unsubscribe of unsubscribers) {
+    unsubscribe();
+  }
+  unsubscribers = [];
+
   location.hash = '';
   location.reload();
 });
@@ -350,6 +372,7 @@ async function start(code, options = {}) {
     uid = credential.user.uid;
     room = code;
     joinedAt = Date.now();
+    leavingRoom = false;
 
     if (options.create) {
       creationStage = 'reserving the room code';
@@ -402,6 +425,7 @@ async function start(code, options = {}) {
     subscribeToAlerts();
     subscribeToParticipants();
     subscribeToSignals();
+    subscribeToConnectionState();
 
     if (participantRefreshTimer === null) {
       participantRefreshTimer = setInterval(renderParticipants, 60000);
@@ -500,6 +524,45 @@ function subscribeToRoomMeta() {
     roomMeta = snapshot.val() || {};
     $('deleteRoom').hidden = roomMeta.type !== 'permanent';
   }, error => console.error('Room metadata error', error)));
+}
+
+function subscribeToConnectionState() {
+  const connectionRef = ref(db, '.info/connected');
+  const mine = ref(db, `rooms/${room}/participants/${uid}`);
+
+  let wasDisconnected = false;
+
+  const unsubscribe = onValue(connectionRef, async snapshot => {
+    const connected = snapshot.val() === true;
+
+    if (!connected) {
+      wasDisconnected = true;
+      return;
+    }
+
+    if (!wasDisconnected || leavingRoom) return;
+
+    wasDisconnected = false;
+
+    try {
+      await onDisconnect(mine).remove();
+
+      await set(mine, {
+        name,
+        joined: joinedAt,
+        color: participantColors.get(uid) || DEFAULT_COLOR
+      });
+
+      console.info('Participant presence restored after reconnection');
+    } catch (error) {
+      console.error('Could not restore participant presence:', error);
+      toast('Reconnected, but could not restore your Team status');
+    }
+  }, error => {
+    console.error('Connection state listener error:', error);
+  });
+
+  unsubscribers.push(unsubscribe);
 }
 
 function subscribeToDeleteResults() {
@@ -1539,16 +1602,24 @@ function closePeer(id, removeLocation = false) {
   renderParticipants();
 }
 
-window.addEventListener('pagehide', () => {
-  leavingRoom = true;
+function resumeRoomSession() {
+  if (!room || leavingRoom || document.visibilityState !== 'visible') {
+    return;
+  }
 
-  stopGpsMode();
-  if (participantRefreshTimer !== null) clearInterval(participantRefreshTimer);
-  participantRefreshTimer = null;
+  if (map) {
+    setTimeout(() => map.invalidateSize(), 150);
+  }
 
-  for (const timerId of peerRetryTimers.values()) clearTimeout(timerId);
-  peerRetryTimers.clear();
+  startGpsMode();
+}
 
-  for (const id of [...peers.keys()]) closePeer(id);
-  for (const unsubscribe of unsubscribers) unsubscribe();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    resumeRoomSession();
+  }
+});
+
+window.addEventListener('pageshow', () => {
+  resumeRoomSession();
 });

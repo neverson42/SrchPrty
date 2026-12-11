@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="en">
 <head>
@@ -23,37 +24,10 @@
       <h1>Coordinate a search.</h1>
       <p>Private room link. Shared locations, markers and alerts. No accounts to create.</p>
 
-     <label>
-  Your display name
-  <input id="name" maxlength="30" placeholder="e.g. Searcher" autocomplete="nickname">
-</label>
-
-
-<div class="password-fields">
-  <label>
-    Optional room deletion password
-    <input
-      id="roomPassword"
-      type="password"
-      placeholder="Password (optional)"
-      autocomplete="new-password"
-    >
-  </label>
-
-  <label>
-    Confirm password
-    <input
-      id="roomPasswordConfirm"
-      type="password"
-      placeholder="Confirm password"
-      autocomplete="new-password"
-    >
-  </label>
-</div>
-
-<p class="hint">Set a password to make this a permanent room. Leave blank for a room that expires after 48 hours of inactivity.</p>
-
-<div class="buttons">
+      <label>
+        Your display name
+        <input id="name" maxlength="30" placeholder="e.g. Searcher" autocomplete="nickname">
+      </label>
 
       <div class="buttons">
         <button id="create">Create room</button>
@@ -63,6 +37,30 @@
           <button id="join">Join</button>
         </div>
       </div>
+
+      <div class="password-fields">
+        <label>
+          Optional room deletion password
+          <input
+            id="roomPassword"
+            type="password"
+            placeholder="Password (optional)"
+            autocomplete="new-password"
+          >
+        </label>
+
+        <label>
+          Confirm password
+          <input
+            id="roomPasswordConfirm"
+            type="password"
+            placeholder="Confirm password"
+            autocomplete="new-password"
+          >
+        </label>
+      </div>
+
+      <p class="hint">Set a password to make this a permanent room. Leave blank for a room that expires after 48 hours of inactivity.</p>
 
       <p class="hint">Participants must have internet access. Browser background tracking and notifications are not guaranteed.</p>
     </section>
@@ -78,26 +76,27 @@
       <div class="workspace">
         <div class="mapwrap">
           <div id="map"></div>
-         <div class="mapcontrols">
-  <button id="locate" class="map-icon-button secondary" type="button" aria-label="My location" title="My location">
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="7"></circle>
-      <circle cx="12" cy="12" r="2"></circle>
-      <path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3"></path>
-    </svg>
-  </button>
 
-  <button id="addMarker" class="map-icon-button secondary" type="button" aria-label="Drop marker" title="Drop marker">
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"></path>
-      <circle cx="12" cy="10" r="2.5"></circle>
-    </svg>
-  </button>
+          <div class="mapcontrols">
+            <button id="locate" class="map-icon-button secondary" type="button" aria-label="My location" title="My location" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="7"></circle>
+                <circle cx="12" cy="12" r="2"></circle>
+                <path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3"></path>
+              </svg>
+            </button>
 
-  <button id="coverageToggle" class="coverage-button secondary" type="button" aria-pressed="false">
-    Show Area Coverage
-  </button>
-</div>
+            <button id="addMarker" class="map-icon-button secondary" type="button" aria-label="Drop marker" title="Drop marker">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"></path>
+                <circle cx="12" cy="10" r="2.5"></circle>
+              </svg>
+            </button>
+
+            <button id="coverageToggle" class="coverage-button secondary" type="button" aria-pressed="false">
+              Show Area Coverage
+            </button>
+          </div>
         </div>
 
         <aside>
@@ -184,6 +183,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script type="module" src="app.js?v=4"></script>
+
   <footer class="site-footer">
     <p>
       Deleted your room by mistake?
@@ -194,7 +194,9 @@
       >Request room recovery</a>
       <span> (available within 30 days of deletion)</span>
     </p>
-   <a href='https://ko-fi.com/A0A4MODZZ' target='_blank'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi6.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a> 
+    <a href="https://ko-fi.com/A0A4MODZZ" target="_blank">
+      <img height="36" style="border:0px;height:36px;" src="https://storage.ko-fi.com/cdn/kofi6.png?v=6" border="0" alt="Buy Me a Coffee at ko-fi.com">
+    </a>
   </footer>
 </body>
 </html>

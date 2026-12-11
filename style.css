@@ -309,6 +309,14 @@ button.participant-tab[aria-selected="true"] {
   cursor: pointer;
 }
 
+.person.inactive .dot {
+  opacity: .35;
+}
+
+.person.inactive .person-name {
+  color: #8b9da3;
+}
+
 .person:hover { background: #203d48; }
 
 .person.selected {

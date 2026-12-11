@@ -412,7 +412,12 @@ async function start(code, options = {}) {
     const mine = ref(db, `rooms/${room}/participants/${uid}`);
 
     creationStage = 'registering participant disconnect status';
-    await onDisconnect(mine).update({ connected: false });
+    await onDisconnect(mine).set({
+      name,
+      joined: joinedAt,
+      color: participantColors.get(uid) || DEFAULT_COLOR,
+      connected: false
+    });
 
     creationStage = 'registering the participant';
     await set(mine, {

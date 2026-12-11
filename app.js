@@ -1,3 +1,4 @@
+
 import { initializeApp, getApp, getApps } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js';
 import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
 import {
@@ -29,6 +30,7 @@ const validColor = value => /^#[0-9a-f]{6}$/i.test(value || '');
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
 );
+
 let db, uid, room, name, joinedAt, map, watchId = null, pollTimer = null, throttleTimer = null;
 let currentLocation = null;
 let peers = new Map();
@@ -55,6 +57,7 @@ let trailData = {};
 let trailLayers = [];
 let selectedTrailUid = null;
 let showAreaCoverage = false;
+let followTargetUid = null;
 let participantTab = 'team';
 let participantRefreshTimer = null;
 let roomMeta = {};
@@ -84,7 +87,6 @@ $('intervalSetting').hidden = locationMode !== 'battery';
 
 const pendingRoom = roomFromHash();
 if (pendingRoom && validRoom(pendingRoom)) $('roomInput').value = pendingRoom;
-
 
 $('create').addEventListener('click', async () => {
   const password = $('roomPassword').value;
@@ -116,8 +118,19 @@ $('leave').addEventListener('click', () => {
 });
 
 $('locate').addEventListener('click', () => {
-  if (currentLocation) map.setView([currentLocation.lat, currentLocation.lon], 16);
-  else toast('Waiting for GPS location');
+  if (followTargetUid === uid) {
+    cancelFollowMode();
+    return;
+  }
+
+  if (!currentLocation) {
+    toast('Waiting for GPS location');
+    return;
+  }
+
+  followTargetUid = uid;
+  updateFollowButton();
+  map.setView([currentLocation.lat, currentLocation.lon], 16);
 });
 
 $('addMarker').addEventListener('click', async () => {
@@ -197,16 +210,23 @@ $('deleteRoom').addEventListener('click', async () => {
     toast('Temporary rooms expire automatically after 48 hours of inactivity.');
     return;
   }
+
   const enteredPassword = prompt(
-  'Deletion is processed by the next scheduled maintenance run and may take up to 24 hours. The room remains accessible until then. Once processed, it stays in trash for 30 days before permanent deletion.\n\nEnter the room deletion password:');
+    'Deletion is processed by the next scheduled maintenance run and may take up to 24 hours. The room remains accessible until then. Once processed, it stays in trash for 30 days before permanent deletion.\n\nEnter the room deletion password:'
+  );
   if (enteredPassword === null) return;
+
   const password = enteredPassword;
   try {
     const nonce = bytesToBase64(crypto.getRandomValues(new Uint8Array(24)));
     const verifier = await derivePasswordVerifier(password, roomMeta.salt, roomMeta.iterations || PASSWORD_ITERATIONS);
     const proof = await makePasswordProof(verifier, nonce);
     pendingDeleteRequestAt = Date.now();
-    await set(ref(db, `deleteRequests/${room}/${uid}`), { nonce, proof, requestedAt: pendingDeleteRequestAt });
+    await set(ref(db, `deleteRequests/${room}/${uid}`), {
+      nonce,
+      proof,
+      requestedAt: pendingDeleteRequestAt
+    });
     toast('Deletion request submitted. The room will be deleted if the password is correct.');
     $('settingsDialog').close();
   } catch (error) {
@@ -214,6 +234,7 @@ $('deleteRoom').addEventListener('click', async () => {
     toast('Could not submit deletion request: ' + error.message);
   }
 });
+
 $('cancelSettings').addEventListener('click', () => $('settingsDialog').close());
 
 $('saveSettings').addEventListener('click', async () => {
@@ -283,6 +304,21 @@ $('markers').addEventListener('click', async event => {
     button.disabled = false;
     toast('Could not delete marker: ' + error.message);
   }
+});
+
+// Clicking a marker feed entry centers the map and cancels follow mode.
+// Clicking its Delete button is handled separately above.
+$('markers').addEventListener('click', event => {
+  if (event.target.closest('[data-delete-marker]')) return;
+
+  const entry = event.target.closest('[data-marker-id]');
+  if (!entry) return;
+
+  const marker = markers[entry.dataset.markerId];
+  if (!marker) return;
+
+  cancelFollowMode();
+  map.panTo([marker.lat, marker.lon]);
 });
 
 async function start(code, options = {}) {
@@ -402,14 +438,30 @@ function bytesToBase64(bytes) {
 
 async function derivePasswordVerifier(password, saltBase64, iterations = PASSWORD_ITERATIONS) {
   const salt = Uint8Array.from(atob(saltBase64), c => c.charCodeAt(0));
-  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, material, 256);
+  const material = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    material,
+    256
+  );
   return bytesToBase64(new Uint8Array(bits));
 }
 
 async function makePasswordProof(verifierBase64, nonce) {
   const raw = Uint8Array.from(atob(verifierBase64), c => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    raw,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
   const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(nonce));
   return bytesToBase64(new Uint8Array(signature));
 }
@@ -461,7 +513,10 @@ function subscribeToDeleteResults() {
     } else if (result.status === 'approved') {
       pendingDeleteRequestAt = 0;
       toast('Room deleted.');
-      setTimeout(() => { location.hash = ''; location.reload(); }, 1200);
+      setTimeout(() => {
+        location.hash = '';
+        location.reload();
+      }, 1200);
     }
   }, error => console.error('Deletion result error', error));
   unsubscribers.push(deleteResultUnsubscribe);
@@ -471,7 +526,12 @@ function subscribeToTrails() {
   unsubscribers.push(onValue(ref(db, `rooms/${room}/trails`), snapshot => {
     trailData = snapshot.val() || {};
     const ownSamples = Object.values(trailData[uid] || {})
-      .filter(point => point && Number.isFinite(point.lat) && Number.isFinite(point.lon) && Number.isFinite(point.ts))
+      .filter(point =>
+        point &&
+        Number.isFinite(point.lat) &&
+        Number.isFinite(point.lon) &&
+        Number.isFinite(point.ts)
+      )
       .sort((a, b) => a.ts - b.ts);
     lastRecordedTrailPosition = ownSamples[ownSamples.length - 1] || null;
     renderParticipants();
@@ -488,13 +548,15 @@ function haversineMeters(a, b) {
   const dLon = toRad(b.lon - a.lon);
   const lat1 = toRad(a.lat);
   const lat2 = toRad(b.lat);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  const h = Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
   return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
 function recordTrailPoint(position) {
   const accuracy = Number(position.coords.accuracy);
   if (Number.isFinite(accuracy) && accuracy > MAX_TRAIL_ACCURACY_METERS) return;
+
   const point = {
     lat: position.coords.latitude,
     lon: position.coords.longitude,
@@ -503,7 +565,10 @@ function recordTrailPoint(position) {
     name: name || 'Searcher',
     color: participantColors.get(uid) || DEFAULT_COLOR
   };
-  if (lastRecordedTrailPosition && haversineMeters(lastRecordedTrailPosition, point) < MIN_TRAIL_DISTANCE_METERS) return;
+
+  if (lastRecordedTrailPosition &&
+      haversineMeters(lastRecordedTrailPosition, point) < MIN_TRAIL_DISTANCE_METERS) return;
+
   lastRecordedTrailPosition = point;
   const pointRef = push(ref(db, `rooms/${room}/trails/${uid}`));
   set(pointRef, point).catch(error => {
@@ -539,19 +604,28 @@ function interpolateTrailPoint(points, targetTs) {
 function drawTrailLabels(points, intervalMinutes) {
   const now = Date.now();
   const interval = intervalMinutes * 60 * 1000;
+
   for (let offset = interval; offset <= TRAIL_RETENTION_MS; offset += interval) {
     const target = now - offset;
     const point = interpolateTrailPoint(points, target);
     if (!point) continue;
+
     const totalMinutes = Math.round(offset / 60000);
     const hours = Math.floor(totalMinutes / 60);
     const minutes = totalMinutes % 60;
     const label = `T-${String(hours).padStart(1, '0')}:${String(minutes).padStart(2, '0')}`;
+
     const marker = L.marker([point.lat, point.lon], {
       interactive: false,
       keyboard: false,
-      icon: L.divIcon({ className: 'trail-label-icon', html: `<span class="trail-label">${label}</span>`, iconSize: [64, 26], iconAnchor: [32, 13] })
+      icon: L.divIcon({
+        className: 'trail-label-icon',
+        html: `<span class="trail-label">${label}</span>`,
+        iconSize: [64, 26],
+        iconAnchor: [32, 13]
+      })
     }).addTo(map);
+
     trailLayers.push(marker);
   }
 }
@@ -559,6 +633,7 @@ function drawTrailLabels(points, intervalMinutes) {
 function drawTrails() {
   if (!map) return;
   clearTrailLayers();
+
   const cutoff = Date.now() - TRAIL_RETENTION_MS;
   const selected = showAreaCoverage
     ? Object.keys(trailData)
@@ -567,42 +642,82 @@ function drawTrails() {
   for (const id of selected) {
     const raw = trailData[id] || {};
     const points = Object.values(raw)
-      .filter(point => point && Number.isFinite(point.lat) && Number.isFinite(point.lon) && Number.isFinite(point.ts) && point.ts >= cutoff)
+      .filter(point =>
+        point &&
+        Number.isFinite(point.lat) &&
+        Number.isFinite(point.lon) &&
+        Number.isFinite(point.ts) &&
+        point.ts >= cutoff
+      )
       .sort((a, b) => a.ts - b.ts);
+
     if (!points.length) continue;
 
     const latestPoint = points[points.length - 1];
     const color = participantColors.get(id) ||
       (validColor(latestPoint.color) ? latestPoint.color : (id === uid ? DEFAULT_COLOR : '#f08730'));
+
     let segment = [];
+
     const drawSegment = () => {
       if (segment.length > 1) {
         const coordinates = segment.map(point => [point.lat, point.lon]);
-        const outer = L.polyline(coordinates, { color, weight: 8, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(map);
-        const inner = L.polyline(coordinates, { color: '#ffffff', weight: 3, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+        const outer = L.polyline(coordinates, {
+          color,
+          weight: 8,
+          opacity: 0.9,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }).addTo(map);
+        const inner = L.polyline(coordinates, {
+          color: '#ffffff',
+          weight: 3,
+          opacity: 0.95,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }).addTo(map);
         trailLayers.push(outer, inner);
       }
     };
+
     for (const point of points) {
-      if (segment.length && point.ts - segment[segment.length - 1].ts > 5 * 60 * 1000) {
+      if (segment.length &&
+          point.ts - segment[segment.length - 1].ts > 5 * 60 * 1000) {
         drawSegment();
         segment = [];
       }
       segment.push(point);
     }
+
     drawSegment();
     drawTrailLabels(points, showAreaCoverage ? 30 : 15);
   }
 
- const button = $('coverageToggle');
+  const button = $('coverageToggle');
   if (button) {
     button.textContent = 'Show Area Coverage';
     button.setAttribute('aria-pressed', String(showAreaCoverage));
   }
 }
 
+function updateFollowButton() {
+  const button = $('locate');
+  if (!button) return;
+
+  const followingMe = followTargetUid === uid;
+  button.setAttribute('aria-pressed', String(followingMe));
+  button.title = followingMe ? 'Stop following my location' : 'Follow my location';
+}
+
+function cancelFollowMode() {
+  followTargetUid = null;
+  updateFollowButton();
+}
+
 function stopGpsMode() {
-  if (watchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
+  if (watchId !== null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(watchId);
+  }
   watchId = null;
   clearTimeout(pollTimer);
   pollTimer = null;
@@ -613,6 +728,7 @@ function stopGpsMode() {
 
 function startGpsMode() {
   stopGpsMode();
+
   if (!navigator.geolocation) {
     toast('GPS is not available in this browser');
     return;
@@ -621,7 +737,11 @@ function startGpsMode() {
   if (locationMode === 'live') {
     watchId = navigator.geolocation.watchPosition(handleGpsPosition, error => {
       toast('Location: ' + error.message);
-    }, { enableHighAccuracy: true, maximumAge: 15000, timeout: 20000 });
+    }, {
+      enableHighAccuracy: true,
+      maximumAge: 15000,
+      timeout: 20000
+    });
   } else {
     scheduleBatteryPoll(0);
   }
@@ -629,22 +749,30 @@ function startGpsMode() {
 
 function handleGpsPosition(position) {
   const first = !currentLocation;
+
   currentLocation = {
     lat: position.coords.latitude,
     lon: position.coords.longitude,
     ts: Date.now()
   };
+
   updateLocation(uid, name, currentLocation);
+
   if (first) map.setView([currentLocation.lat, currentLocation.lon], 15);
+
   recordTrailPoint(position);
 
-  if (locationMode === 'live') queueLiveBroadcast(currentLocation);
-  else broadcast({ type: 'location', name, ...currentLocation });
+  if (locationMode === 'live') {
+    queueLiveBroadcast(currentLocation);
+  } else {
+    broadcast({ type: 'location', name, ...currentLocation });
+  }
 }
 
 function queueLiveBroadcast(location) {
   pendingLiveLocation = location;
   const elapsed = Date.now() - lastLocationBroadcastAt;
+
   if (elapsed >= LIVE_BROADCAST_MIN_MS) {
     flushLiveBroadcast();
   } else if (throttleTimer === null) {
@@ -655,6 +783,7 @@ function queueLiveBroadcast(location) {
 function flushLiveBroadcast() {
   throttleTimer = null;
   if (locationMode !== 'live' || !pendingLiveLocation) return;
+
   const location = pendingLiveLocation;
   pendingLiveLocation = null;
   lastLocationBroadcastAt = Date.now();
@@ -663,21 +792,31 @@ function flushLiveBroadcast() {
 
 function scheduleBatteryPoll(delay) {
   if (locationMode !== 'battery' || leavingRoom) return;
+
   pollTimer = setTimeout(() => {
     pollTimer = null;
     if (locationMode !== 'battery' || leavingRoom) return;
+
     navigator.geolocation.getCurrentPosition(position => {
       handleGpsPosition(position);
       scheduleBatteryPoll(Number($('settingsInterval').value));
     }, error => {
       toast('Location: ' + error.message);
       scheduleBatteryPoll(Number($('settingsInterval').value));
-    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    }, {
+      enableHighAccuracy: true,
+      maximumAge: 0,
+      timeout: 20000
+    });
   }, delay);
 }
 
 function setupMap() {
   map = L.map('map').setView([35.5, -97.5], 6);
+
+  // Only an actual Leaflet drag gesture cancels follow mode.
+  // Zoom gestures and programmatic map movement do not trigger dragstart.
+  map.on('dragstart', cancelFollowMode);
 
   const streetLayer = L.tileLayer(
     'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -738,6 +877,7 @@ function setupMap() {
   $('historyTab').addEventListener('click', () => setParticipantTab('history'));
   $('participants').addEventListener('click', handleParticipantSelection);
   $('historyParticipants').addEventListener('click', handleParticipantSelection);
+
   setTimeout(() => map.invalidateSize(), 150);
 }
 
@@ -854,6 +994,7 @@ function subscribeToSignals() {
 
 async function processPendingSignals() {
   const ready = [];
+
   pendingSignals = pendingSignals.filter(item => {
     if (participantNames.has(item.signal.from)) {
       ready.push(item);
@@ -895,17 +1036,26 @@ function updateLocation(id, label, position) {
   layer.bindPopup(
     `${escapeHTML(label)}<br>Last update: ${new Date(position.ts).toLocaleTimeString()}`
   );
+
+  // Follow the selected participant whenever their location updates.
+  if (followTargetUid === id) {
+    map.panTo([position.lat, position.lon]);
+  }
+
   renderParticipants();
 }
 
 function getRecentTrailPoints(id) {
   const cutoff = Date.now() - TRAIL_RETENTION_MS;
+
   return Object.values(trailData[id] || {})
-    .filter(point => point &&
+    .filter(point =>
+      point &&
       Number.isFinite(point.lat) &&
       Number.isFinite(point.lon) &&
       Number.isFinite(point.ts) &&
-      point.ts >= cutoff)
+      point.ts >= cutoff
+    )
     .sort((a, b) => a.ts - b.ts);
 }
 
@@ -957,7 +1107,7 @@ function renderParticipantRow(id, participantName, position, options = {}) {
       ? 'Location ' + Math.max(0, Math.round((Date.now() - position.ts) / 1000)) + 's ago'
       : 'Location pending');
 
-  return `<div class="person${selected ? ' selected' : ''}" data-trail-user="${escapeHTML(id)}" role="button" tabindex="0" aria-pressed="${selected}" title="Show this participant's trail">
+  return `<div class="person${selected ? ' selected' : ''}" data-trail-user="${escapeHTML(id)}" role="button" tabindex="0" aria-pressed="${selected}" title="Show this participant's trail and follow their location">
     <span class="dot" style="background:${color}"></span>
     ${escapeHTML(displayName)}${id === uid ? ' (you)' : ''}
     <small>${detail}</small>
@@ -1009,18 +1159,20 @@ function handleParticipantSelection(event) {
   if (!row) return;
 
   const id = row.dataset.trailUser;
-  const wasSelected = selectedTrailUid === id && !showAreaCoverage;
 
-  if (wasSelected) {
-    selectedTrailUid = null;
-  } else {
-    selectedTrailUid = id;
-    showAreaCoverage = false;
+  // Selecting a participant always preserves/displays their trail
+  // and makes them the active follow target.
+  selectedTrailUid = id;
+  showAreaCoverage = false;
+  followTargetUid = id;
+  updateFollowButton();
 
-    const points = getRecentTrailPoints(id);
-    const latestTrailPoint = points[points.length - 1];
-    const position = lastPositions.get(id) || latestTrailPoint;
-    if (position) map.panTo([position.lat, position.lon]);
+  const points = getRecentTrailPoints(id);
+  const latestTrailPoint = points[points.length - 1];
+  const position = lastPositions.get(id) || latestTrailPoint;
+
+  if (position) {
+    map.panTo([position.lat, position.lon]);
   }
 
   renderParticipants();
@@ -1051,6 +1203,8 @@ function renderRecords() {
     activeMarkers.slice().reverse().forEach(marker => {
       const entry = document.createElement('div');
       entry.className = 'entry';
+      entry.dataset.markerId = marker.id;
+      entry.title = 'Center map on marker';
 
       const description = document.createElement('div');
       description.textContent = '📍 ' + marker.text;
@@ -1288,6 +1442,7 @@ function attachChannel(id, channel) {
 
 function schedulePeerReconnectAfterChannelClose(id, state) {
   if (state.disconnectTimer) return;
+
   state.disconnectTimer = setTimeout(() => {
     state.disconnectTimer = null;
     if (peers.get(id) === state &&

@@ -569,3 +569,16 @@ button.participant-tab[aria-selected="true"] {
     left: 8px;
   }
 }
+
+@media (max-width: 900px) and (orientation: landscape) {
+  header,
+  footer,
+  .site-footer {
+    display: none;
+  }
+
+  .workspace {
+    height: 100dvh;
+    min-height: 0;
+  }
+}

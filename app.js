@@ -898,6 +898,11 @@ function scheduleBatteryPoll(delay) {
 }
 
 function setupMap() {
+  if (map) {
+    map.remove();
+    map = null;
+  }
+  
   map = L.map('map').setView([35.5, -97.5], 6);
 
   // Only an actual Leaflet drag gesture cancels follow mode.

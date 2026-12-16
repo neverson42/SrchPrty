@@ -65,6 +65,9 @@ let deleteResultUnsubscribe = null;
 let participantConnected = new Map();
 let isObserver = false;
 let participantObservers = new Map();
+let locationStatusTimer = null;
+let locationHealthTimer = null;
+let lastGpsSuccessAt = 0;
 
 function toast(message) {
   $('toast').textContent = message;
@@ -170,6 +173,9 @@ $('locate').addEventListener('click', () => {
   updateFollowButton();
   map.setView([currentLocation.lat, currentLocation.lon], 16);
 });
+
+$('retryLocation').addEventListener('click', retryLocation);
+$('continueAsObserver').addEventListener('click', continueAsObserver);
 
 $('addMarker').addEventListener('click', async () => {
   if (!map || !room) return;
@@ -300,6 +306,7 @@ $('saveSettings').addEventListener('click', async () => {
     isObserver = true;
     stopGpsMode();
     currentLocation = null;
+    lastGpsSuccessAt = 0;
     lastRecordedTrailPosition = null;
     pendingLiveLocation = null;
     lastPositions.delete(uid);
@@ -314,6 +321,7 @@ $('saveSettings').addEventListener('click', async () => {
   } else if (!nextObserver && isObserver) {
     isObserver = false;
     currentLocation = null;
+    lastGpsSuccessAt = 0;
     lastRecordedTrailPosition = null;
   }
 
@@ -350,6 +358,7 @@ $('saveSettings').addEventListener('click', async () => {
     broadcast({ type: 'profile', name, color: nextColor, observer: isObserver });
 
     if (!isObserver) startGpsMode();
+    else hideLocationPrompt();
     if (currentLocation) updateLocation(uid, name, currentLocation);
     renderParticipants();
     drawTrails();
@@ -514,7 +523,8 @@ async function start(code, options = {}) {
       participantRefreshTimer = setInterval(renderParticipants, 60000);
     }
 
-    $('status').textContent = 'Room active';
+    $('status').textContent = isObserver ? 'Observer mode' : 'Room active';
+    if (isObserver) hideLocationPrompt();
     startGpsMode();
   } catch (error) {
     console.error(error);
@@ -877,23 +887,98 @@ function stopGpsMode() {
   pollTimer = null;
   clearTimeout(throttleTimer);
   throttleTimer = null;
+  clearTimeout(locationStatusTimer);
+  locationStatusTimer = null;
+  clearInterval(locationHealthTimer);
+  locationHealthTimer = null;
   pendingLiveLocation = null;
+}
+
+function showLocationPrompt(title, message) {
+  if (isObserver || leavingRoom) return;
+  $('locationPromptTitle').textContent = title;
+  $('locationPromptMessage').textContent = message;
+  $('locationPrompt').hidden = false;
+}
+
+function hideLocationPrompt() {
+  const prompt = $('locationPrompt');
+  if (prompt) prompt.hidden = true;
+}
+
+function handleGpsError(error) {
+  if (isObserver || leavingRoom) return;
+
+  let title = 'Location unavailable';
+  let message = 'SrchPrty is not receiving a GPS position. Retry location access or continue as an observer.';
+
+  if (error?.code === 1) {
+    title = 'Location access is blocked';
+    message = 'Allow location access for this site in your browser and make sure device location services are enabled. Then retry, or continue as an observer.';
+  } else if (error?.code === 2) {
+    title = 'Your device cannot determine its location';
+    message = 'Check that device location services are enabled and that you have a usable GPS or network signal. You can retry or continue as an observer.';
+  } else if (error?.code === 3) {
+    title = 'Location request timed out';
+    message = 'SrchPrty has not received a GPS fix yet. Check device location services or signal, then retry or continue as an observer.';
+  } else if (!navigator.geolocation) {
+    title = 'Location is not supported';
+    message = 'This browser does not provide location services. You can continue in this room as an observer.';
+  }
+
+  console.warn('Geolocation error:', error?.code, error?.message || error);
+  showLocationPrompt(title, message);
+}
+
+function startLocationHealthMonitor() {
+  clearInterval(locationHealthTimer);
+  locationHealthTimer = setInterval(() => {
+    if (isObserver || leavingRoom || !lastGpsSuccessAt) return;
+    const configuredInterval = Number($('settingsInterval').value) || 30000;
+    const staleAfter = locationMode === 'battery'
+      ? configuredInterval + 120000
+      : 180000;
+
+    if (Date.now() - lastGpsSuccessAt > staleAfter) {
+      showLocationPrompt(
+        'Location updates have stopped',
+        'SrchPrty has not received a recent GPS update. Check location access and device location services, then retry or continue as an observer.'
+      );
+    }
+  }, 15000);
 }
 
 function startGpsMode() {
   stopGpsMode();
 
-  if (isObserver || !room || leavingRoom) return;
-
-  if (!navigator.geolocation) {
-    toast('GPS is not available in this browser');
+  if (isObserver || !room || leavingRoom) {
+    hideLocationPrompt();
     return;
   }
 
+  if (!navigator.geolocation) {
+    handleGpsError(null);
+    return;
+  }
+
+  if (!currentLocation) {
+    locationStatusTimer = setTimeout(() => {
+      locationStatusTimer = null;
+      if (!isObserver && !currentLocation && !leavingRoom) {
+        showLocationPrompt(
+          'Waiting for your location',
+          'SrchPrty has not received a GPS fix yet. Check location access and device location services, or choose to continue as an observer.'
+        );
+      }
+    }, 25000);
+  } else {
+    lastGpsSuccessAt = currentLocation.ts || Date.now();
+  }
+
+  startLocationHealthMonitor();
+
   if (locationMode === 'live') {
-    watchId = navigator.geolocation.watchPosition(handleGpsPosition, error => {
-      toast('Location: ' + error.message);
-    }, {
+    watchId = navigator.geolocation.watchPosition(handleGpsPosition, handleGpsError, {
       enableHighAccuracy: true,
       maximumAge: 15000,
       timeout: 20000
@@ -903,9 +988,133 @@ function startGpsMode() {
   }
 }
 
+async function retryLocation() {
+  if (isObserver || leavingRoom || !room) return;
+
+  const button = $('retryLocation');
+  button.disabled = true;
+  button.textContent = 'Requesting…';
+  showLocationPrompt(
+    'Requesting your location',
+    'Waiting for your device to provide a GPS position…'
+  );
+
+  if (!navigator.geolocation) {
+    handleGpsError(null);
+    button.disabled = false;
+    button.textContent = 'Retry Location';
+    return;
+  }
+
+  if (locationMode === 'live') {
+    startGpsMode();
+    button.disabled = false;
+    button.textContent = 'Retry Location';
+    return;
+  }
+
+  stopGpsMode();
+  navigator.geolocation.getCurrentPosition(position => {
+    handleGpsPosition(position);
+    button.disabled = false;
+    button.textContent = 'Retry Location';
+    startLocationHealthMonitor();
+    scheduleBatteryPoll(Number($('settingsInterval').value));
+  }, error => {
+    handleGpsError(error);
+    button.disabled = false;
+    button.textContent = 'Retry Location';
+    startLocationHealthMonitor();
+    scheduleBatteryPoll(Number($('settingsInterval').value));
+  }, {
+    enableHighAccuracy: true,
+    maximumAge: 0,
+    timeout: 20000
+  });
+}
+
+async function continueAsObserver() {
+  if (isObserver || leavingRoom || !room) return;
+
+  const button = $('continueAsObserver');
+  button.disabled = true;
+  const previousObserver = isObserver;
+
+  // Stop local location acquisition immediately, before changing shared status.
+  isObserver = true;
+  stopGpsMode();
+  currentLocation = null;
+  lastGpsSuccessAt = 0;
+  lastRecordedTrailPosition = null;
+  pendingLiveLocation = null;
+  lastPositions.delete(uid);
+
+  const ownLayer = locationLayers.get(uid);
+  if (ownLayer && map?.hasLayer(ownLayer)) map.removeLayer(ownLayer);
+  locationLayers.delete(uid);
+  cancelFollowMode();
+  if (selectedTrailUid === uid) selectedTrailUid = null;
+  trailData[uid] = {};
+  drawTrails();
+  renderParticipants();
+
+  try {
+    // Remove the existing trail before publishing observer status to the room.
+    await remove(ref(db, `rooms/${room}/trails/${uid}`));
+
+    const mine = ref(db, `rooms/${room}/participants/${uid}`);
+    const profile = {
+      name,
+      joined: joinedAt,
+      color: participantColors.get(uid) || DEFAULT_COLOR,
+      observer: true
+    };
+
+    await onDisconnect(mine).set({ ...profile, connected: false });
+    await set(mine, { ...profile, connected: true });
+
+    participantObservers.set(uid, true);
+    broadcast({
+      type: 'profile',
+      name,
+      color: profile.color,
+      observer: true
+    });
+
+    hideLocationPrompt();
+    $('status').textContent = 'Observer mode';
+    renderParticipants();
+    drawTrails();
+    toast('Continuing as observer. Your location history was removed.');
+  } catch (error) {
+    console.error('Could not switch to observer mode:', error);
+    isObserver = previousObserver;
+    participantObservers.set(uid, previousObserver);
+    $('status').textContent = 'Room active';
+    startGpsMode();
+    renderParticipants();
+    showLocationPrompt(
+      'Could not switch to observer mode',
+      'Your observer status could not be saved. Check your connection and try again, or use Settings to change observer mode.'
+    );
+    toast('Could not switch to observer mode: ' + error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function handleGpsPosition(position) {
   if (isObserver || leavingRoom) return;
   const first = !currentLocation;
+  lastGpsSuccessAt = Date.now();
+  clearTimeout(locationStatusTimer);
+  locationStatusTimer = null;
+  hideLocationPrompt();
+  const retryButton = $('retryLocation');
+  if (retryButton) {
+    retryButton.disabled = false;
+    retryButton.textContent = 'Retry Location';
+  }
 
   currentLocation = {
     lat: position.coords.latitude,
@@ -959,7 +1168,7 @@ function scheduleBatteryPoll(delay) {
       handleGpsPosition(position);
       scheduleBatteryPoll(Number($('settingsInterval').value));
     }, error => {
-      toast('Location: ' + error.message);
+      handleGpsError(error);
       scheduleBatteryPoll(Number($('settingsInterval').value));
     }, {
       enableHighAccuracy: true,

@@ -1,4 +1,3 @@
-
 :root {
   font-family: system-ui, -apple-system, Segoe UI, sans-serif;
   color: #e9f2f3;
@@ -722,3 +721,36 @@ button.participant-tab[aria-selected="true"] {
   }
 }
 
+/* Observer controls and neutral Team-list indicator */
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 14px 0 9px;
+  color: #b4c8ce;
+  line-height: 1.4;
+}
+
+.check-row input[type="checkbox"] {
+  width: 17px;
+  min-width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: auto;
+}
+
+.check-row small {
+  display: block;
+  margin-top: 3px;
+  color: #a7bec6;
+  font-size: .78rem;
+}
+
+.observer-label {
+  display: inline-block;
+  margin-left: 6px;
+  color: #b9cdd3;
+  font-size: .76rem;
+  font-weight: 600;
+  white-space: nowrap;
+}

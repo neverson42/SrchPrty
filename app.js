@@ -63,6 +63,8 @@ let roomMeta = {};
 let pendingDeleteRequestAt = 0;
 let deleteResultUnsubscribe = null;
 let participantConnected = new Map();
+let isObserver = false;
+let participantObservers = new Map();
 
 function toast(message) {
   $('toast').textContent = message;
@@ -98,10 +100,10 @@ $('create').addEventListener('click', async () => {
     return;
   }
 
-  await start(newRoomCode(), { create: true, password });
+  await start(newRoomCode(), { create: true, password, observer: $('joinAsObserver').checked });
 });
 
-$('join').addEventListener('click', () => start($('roomInput').value.trim()));
+$('join').addEventListener('click', () => start($('roomInput').value.trim(), { observer: $('joinAsObserver').checked }));
 
 $('copyLink').addEventListener('click', async () => {
   try {
@@ -149,6 +151,11 @@ $('leave').addEventListener('click', async () => {
 });
 
 $('locate').addEventListener('click', () => {
+  if (isObserver) {
+    toast('Observers do not share a location');
+    return;
+  }
+
   if (followTargetUid === uid) {
     cancelFollowMode();
     return;
@@ -197,8 +204,8 @@ $('sendAlert').addEventListener('click', async () => {
     id: crypto.randomUUID(),
     by: name,
     text: text.slice(0, 400),
-    lat: currentLocation?.lat ?? null,
-    lon: currentLocation?.lon ?? null,
+    lat: !isObserver ? (currentLocation?.lat ?? null) : null,
+    lon: !isObserver ? (currentLocation?.lon ?? null) : null,
     ts: Date.now()
   };
 
@@ -215,6 +222,7 @@ $('sendAlert').addEventListener('click', async () => {
 
 $('settings').addEventListener('click', () => {
   $('settingsName').value = name || $('name').value || 'Searcher';
+  $('settingsObserver').checked = isObserver;
   $('settingsColor').value = participantColors.get(uid) || DEFAULT_COLOR;
   $('settingsInterval').value = LOCATION_INTERVALS.includes(localStorage.getItem('sar-interval'))
     ? localStorage.getItem('sar-interval')
@@ -277,6 +285,8 @@ $('saveSettings').addEventListener('click', async () => {
     ? $('settingsInterval').value
     : '30000';
   const nextMode = $('settingsMode').value === 'battery' ? 'battery' : 'live';
+  const nextObserver = $('settingsObserver').checked;
+  const previousObserver = isObserver;
 
   name = nextName;
   localStorage.setItem('sar-name', name);
@@ -285,21 +295,61 @@ $('saveSettings').addEventListener('click', async () => {
   localStorage.setItem('sar-location-mode', nextMode);
   $('name').value = name;
   locationMode = nextMode;
-  startGpsMode();
+
+  if (nextObserver && !isObserver) {
+    isObserver = true;
+    stopGpsMode();
+    currentLocation = null;
+    lastRecordedTrailPosition = null;
+    pendingLiveLocation = null;
+    lastPositions.delete(uid);
+    const ownLayer = locationLayers.get(uid);
+    if (ownLayer && map?.hasLayer(ownLayer)) map.removeLayer(ownLayer);
+    locationLayers.delete(uid);
+    cancelFollowMode();
+    selectedTrailUid = selectedTrailUid === uid ? null : selectedTrailUid;
+    trailData[uid] = {};
+    drawTrails();
+    renderParticipants();
+  } else if (!nextObserver && isObserver) {
+    isObserver = false;
+    currentLocation = null;
+    lastRecordedTrailPosition = null;
+  }
 
   participantNames.set(uid, name);
   participantColors.set(uid, nextColor);
 
   try {
-    await set(ref(db, `rooms/${room}/participants/${uid}`), {
+    // Delete the trail before publishing observer status. Local GPS is already stopped.
+    if (isObserver) {
+      await remove(ref(db, `rooms/${room}/trails/${uid}`));
+      trailData[uid] = {};
+      lastRecordedTrailPosition = null;
+      drawTrails();
+    }
+
+    const mine = ref(db, `rooms/${room}/participants/${uid}`);
+    await onDisconnect(mine).set({
       name,
       joined: joinedAt,
       color: nextColor,
-      connected: true
+      connected: false,
+      observer: isObserver
     });
 
-    broadcast({ type: 'profile', name, color: nextColor });
+    await set(mine, {
+      name,
+      joined: joinedAt,
+      color: nextColor,
+      connected: true,
+      observer: isObserver
+    });
 
+    participantObservers.set(uid, isObserver);
+    broadcast({ type: 'profile', name, color: nextColor, observer: isObserver });
+
+    if (!isObserver) startGpsMode();
     if (currentLocation) updateLocation(uid, name, currentLocation);
     renderParticipants();
     drawTrails();
@@ -307,6 +357,12 @@ $('saveSettings').addEventListener('click', async () => {
     toast('Settings saved and shared');
   } catch (error) {
     console.error(error);
+    if (isObserver !== previousObserver) {
+      isObserver = previousObserver;
+      if (!isObserver) startGpsMode();
+      participantObservers.set(uid, isObserver);
+      renderParticipants();
+    }
     toast('Could not save settings: ' + error.message);
   }
 });
@@ -365,6 +421,7 @@ async function start(code, options = {}) {
   }
 
   name = $('name').value.trim().slice(0, 30) || 'Searcher';
+  isObserver = options.observer === true;
   localStorage.setItem('sar-name', name);
 
   $('create').disabled = true;
@@ -398,6 +455,11 @@ async function start(code, options = {}) {
       }
     }
 
+    if (isObserver) {
+      creationStage = 'removing any previous location history for observer mode';
+      await remove(ref(db, `rooms/${room}/trails/${uid}`));
+    }
+
     location.hash = 'room=' + room;
     $('roomCode').textContent = room;
     $('lobby').hidden = true;
@@ -408,6 +470,7 @@ async function start(code, options = {}) {
     const savedColor = localStorage.getItem('sar-color') || DEFAULT_COLOR;
     participantColors.set(uid, validColor(savedColor) ? savedColor : DEFAULT_COLOR);
     participantNames.set(uid, name);
+    participantObservers.set(uid, isObserver);
 
     const mine = ref(db, `rooms/${room}/participants/${uid}`);
 
@@ -416,7 +479,8 @@ async function start(code, options = {}) {
       name,
       joined: joinedAt,
       color: participantColors.get(uid) || DEFAULT_COLOR,
-      connected: false
+      connected: false,
+      observer: isObserver
     });
 
     creationStage = 'registering the participant';
@@ -424,7 +488,8 @@ async function start(code, options = {}) {
       name,
       joined: joinedAt,
       color: participantColors.get(uid),
-      connected: true
+      connected: true,
+      observer: isObserver
     });
 
     if (options.create) {
@@ -571,7 +636,8 @@ function subscribeToConnectionState() {
         name,
         joined: joinedAt,
         color: participantColors.get(uid) || DEFAULT_COLOR,
-        connected: true
+        connected: true,
+        observer: isObserver
       });
 
       console.info('Participant presence restored after reconnection');
@@ -640,6 +706,7 @@ function haversineMeters(a, b) {
 }
 
 function recordTrailPoint(position) {
+  if (isObserver || leavingRoom) return;
   const accuracy = Number(position.coords.accuracy);
   if (Number.isFinite(accuracy) && accuracy > MAX_TRAIL_ACCURACY_METERS) return;
 
@@ -726,6 +793,7 @@ function drawTrails() {
     : (selectedTrailUid ? [selectedTrailUid] : []);
 
   for (const id of selected) {
+    if (participantObservers.get(id) === true) continue;
     const raw = trailData[id] || {};
     const points = Object.values(raw)
       .filter(point =>
@@ -815,6 +883,8 @@ function stopGpsMode() {
 function startGpsMode() {
   stopGpsMode();
 
+  if (isObserver || !room || leavingRoom) return;
+
   if (!navigator.geolocation) {
     toast('GPS is not available in this browser');
     return;
@@ -834,6 +904,7 @@ function startGpsMode() {
 }
 
 function handleGpsPosition(position) {
+  if (isObserver || leavingRoom) return;
   const first = !currentLocation;
 
   currentLocation = {
@@ -856,6 +927,7 @@ function handleGpsPosition(position) {
 }
 
 function queueLiveBroadcast(location) {
+  if (isObserver || leavingRoom) return;
   pendingLiveLocation = location;
   const elapsed = Date.now() - lastLocationBroadcastAt;
 
@@ -868,7 +940,7 @@ function queueLiveBroadcast(location) {
 
 function flushLiveBroadcast() {
   throttleTimer = null;
-  if (locationMode !== 'live' || !pendingLiveLocation) return;
+  if (isObserver || locationMode !== 'live' || !pendingLiveLocation) return;
 
   const location = pendingLiveLocation;
   pendingLiveLocation = null;
@@ -877,11 +949,11 @@ function flushLiveBroadcast() {
 }
 
 function scheduleBatteryPoll(delay) {
-  if (locationMode !== 'battery' || leavingRoom) return;
+  if (isObserver || locationMode !== 'battery' || leavingRoom) return;
 
   pollTimer = setTimeout(() => {
     pollTimer = null;
-    if (locationMode !== 'battery' || leavingRoom) return;
+    if (isObserver || locationMode !== 'battery' || leavingRoom) return;
 
     navigator.geolocation.getCurrentPosition(position => {
       handleGpsPosition(position);
@@ -902,7 +974,7 @@ function setupMap() {
     map.remove();
     map = null;
   }
-  
+
   map = L.map('map').setView([35.5, -97.5], 6);
 
   // Only an actual Leaflet drag gesture cancels follow mode.
@@ -1044,6 +1116,20 @@ function subscribeToParticipants() {
       ])
     );
 
+    participantObservers = new Map(
+      Object.entries(users).map(([id, person]) => [id, person.observer === true])
+    );
+
+    for (const [id, observer] of participantObservers) {
+      if (!observer) continue;
+      trailData[id] = {};
+      lastPositions.delete(id);
+      const layer = locationLayers.get(id);
+      if (layer && map?.hasLayer(layer)) map.removeLayer(layer);
+      locationLayers.delete(id);
+      if (followTargetUid === id) cancelFollowMode();
+    }
+
     processPendingSignals();
 
     for (const [id, position] of lastPositions) {
@@ -1124,6 +1210,7 @@ async function processPendingSignals() {
 }
 
 function updateLocation(id, label, position) {
+  if (participantObservers.get(id) === true || (id === uid && isObserver)) return;
   lastPositions.set(id, position);
   const color = participantColors.get(id) || DEFAULT_COLOR;
   let layer = locationLayers.get(id);
@@ -1172,7 +1259,7 @@ function getHistoricalParticipants() {
   const historical = [];
 
   for (const id of Object.keys(trailData)) {
-    if (participantNames.has(id)) continue;
+    if (participantNames.has(id) || participantObservers.get(id) === true) continue;
 
     const points = getRecentTrailPoints(id);
     if (!points.length) continue;
@@ -1215,6 +1302,7 @@ function renderParticipantRow(id, participantName, position, options = {}) {
     : (participantColors.get(id) || DEFAULT_COLOR);
 
   const selected = selectedTrailUid === id && !showAreaCoverage;
+  const observer = !isHistory && participantObservers.get(id) === true;
 
   const detail = isHistory
     ? `Last track ${Math.max(0, Math.round((Date.now() - position.ts) / 1000))}s ago`
@@ -1224,8 +1312,8 @@ function renderParticipantRow(id, participantName, position, options = {}) {
 
   return `<div class="person${selected ? ' selected' : ''}${inactive ? ' inactive' : ''}" data-trail-user="${escapeHTML(id)}" role="button" tabindex="0" aria-pressed="${selected}" title="Show this participant's trail and follow their location">
     <span class="dot" style="background:${color}"></span>
-    <span class="person-name">${escapeHTML(displayName)}${id === uid ? ' (you)' : ''}</span>
-    <small>${detail}</small>
+    <span class="person-name">${escapeHTML(displayName)}${id === uid ? ' (you)' : ''}${observer ? ' <span class="observer-label">👁 Observer</span>' : ''}</span>
+    <small>${observer ? 'Not sharing location' : detail}</small>
   </div>`;
 }
 
@@ -1508,9 +1596,10 @@ function attachChannel(id, channel) {
     send(id, {
       type: 'profile',
       name,
-      color: participantColors.get(uid) || DEFAULT_COLOR
+      color: participantColors.get(uid) || DEFAULT_COLOR,
+      observer: isObserver
     });
-    if (currentLocation) send(id, { type: 'location', name, ...currentLocation });
+    if (!isObserver && currentLocation) send(id, { type: 'location', name, ...currentLocation });
     toast('Peer connected: ' + (participantNames.get(id) || 'Searcher'));
   };
 
@@ -1530,6 +1619,7 @@ function attachChannel(id, channel) {
       const message = JSON.parse(event.data);
 
       if (message.type === 'location' &&
+          participantObservers.get(id) !== true &&
           Number.isFinite(message.lat) && Number.isFinite(message.lon)) {
         updateLocation(id, participantNames.get(id) || message.name, {
           lat: message.lat,
@@ -1544,6 +1634,17 @@ function attachChannel(id, channel) {
         }
         if (validColor(message.color)) {
           participantColors.set(id, message.color);
+        }
+        if (typeof message.observer === 'boolean') {
+          participantObservers.set(id, message.observer);
+          if (message.observer) {
+            trailData[id] = {};
+            lastPositions.delete(id);
+            const layer = locationLayers.get(id);
+            if (layer && map?.hasLayer(layer)) map.removeLayer(layer);
+            locationLayers.delete(id);
+            if (followTargetUid === id) cancelFollowMode();
+          }
         }
         const position = lastPositions.get(id);
         if (position) updateLocation(id, participantNames.get(id), position);

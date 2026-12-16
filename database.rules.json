@@ -1,4 +1,3 @@
-
 {
   "rules": {
     ".read": false,
@@ -35,8 +34,8 @@
 
         "trails": {
           "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($room).child('participants').child(auth.uid).exists()",
             "$sample": {
-              ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($room).child('participants').child(auth.uid).exists()",
               ".validate": "newData.hasChildren(['lat', 'lon', 'ts']) && newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lon').isNumber() && newData.child('lon').val() >= -180 && newData.child('lon').val() <= 180 && newData.child('ts').isNumber() && (!newData.child('accuracy').exists() || newData.child('accuracy').isNumber())"
             }
           }

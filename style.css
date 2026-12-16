@@ -754,3 +754,41 @@ button.participant-tab[aria-selected="true"] {
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* Contextual local GPS warning; hidden while location is working normally. */
+.location-prompt {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid #8b7650;
+  border-radius: 9px;
+  background: #26343a;
+}
+
+.location-prompt[hidden] {
+  display: none;
+}
+
+.location-prompt strong {
+  display: block;
+  color: #f0d69b;
+  font-size: .92rem;
+}
+
+.location-prompt p {
+  margin: 6px 0 11px;
+  color: #d0dce0;
+  font-size: .82rem;
+  line-height: 1.45;
+}
+
+.location-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.location-prompt-actions button {
+  flex: 1 1 auto;
+  padding: 10px 12px;
+  font-size: .82rem;
+}
